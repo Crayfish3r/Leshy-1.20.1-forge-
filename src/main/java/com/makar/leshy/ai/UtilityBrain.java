@@ -16,10 +16,10 @@ public final class UtilityBrain {
         }
         public static Archetype roll(Random random) { return values()[random.nextInt(values().length)]; }
     }
-    public enum Intent { WATCH, SHADOW, FREEZE, REPOSITION, REVEAL, CHASE, WITHDRAW }
+    public enum Intent { WATCH, SHADOW, FREEZE, REPOSITION, REVEAL, CHASE, WITHDRAW, SEARCH, AMBUSH, INTERCEPT }
     public record Context(double distance, boolean visible, boolean watched, int companions,
                           double light,double pressure,double health,boolean hunting,boolean revealed,
-                          double age,boolean blocked) {}
+                          double age,boolean blocked,boolean remembered,boolean moving) {}
     private final Archetype profile;
     private final Random random;
     private double aggression,curiosity,patience,caution,obsession,confidence;
@@ -60,6 +60,11 @@ public final class UtilityBrain {
         put(Intent.SHADOW,.35+.32*obsession+.20*curiosity+.18*(1-near)-.22*danger-(c.watched()?.12:0)+(c.visible()?0:.15)-(c.blocked()?.18:0));
         if(c.watched() && c.visible()) put(Intent.FREEZE,.62+.24*patience+.13*caution-.22*aggression-.18*danger);
         put(Intent.REPOSITION,.20+.26*caution+.43*danger+.19*(c.watched()?1:0)+.16*(c.companions()>0?1:0)+(c.visible()?0:.12)-(c.blocked()?.15:0));
+        if(c.remembered() && !c.visible()) put(Intent.SEARCH,.60+.25*obsession+.17*curiosity-.23*danger-.18*exhaustion);
+        if(c.remembered() && !c.blocked() && c.hunting()) {
+            put(Intent.AMBUSH,.36+.27*patience+.24*caution+.17*isolated-.22*danger+(c.moving()?.14:0));
+            if(c.moving()) put(Intent.INTERCEPT,.38+.32*aggression+.21*confidence+.13*isolated-.30*danger);
+        }
         if(c.hunting() && !c.blocked() && c.visible()) {
             Intent attack=c.revealed()?Intent.CHASE:Intent.REVEAL;
             put(attack,.12+.38*aggression+.20*confidence+.19*isolated+.14*near+.18*irritation

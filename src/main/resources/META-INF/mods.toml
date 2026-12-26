@@ -3,8 +3,8 @@ loaderVersion="[47,48)"
 license="All Rights Reserved"
 [[mods]]
 modId="leshy"
-version="0.5.1"
-displayName="LESHY — Intelligence"
+version="0.5.2"
+displayName="LESHY — The Predator"
 authors="makar"
 description="Server-authoritative night horror, stalking, resistance and personal psychological effects in Lesetsk."
 [[dependencies.leshy]]

@@ -21,6 +21,8 @@ public final class HorrorConfig {
             LIGHT_SLOW, INTERRUPT_PRESSURE, LIT_DAMAGE_MULTIPLIER, UNLIT_DAMAGE_MULTIPLIER;
     public static final ForgeConfigSpec.IntValue AI_DECISION_MIN, AI_DECISION_MAX, AI_ENCOUNTER_LIMIT;
     public static final ForgeConfigSpec.BooleanValue AI_ENABLED;
+    public static final ForgeConfigSpec.IntValue SIGHT_RANGE, HEARING_RANGE, MEMORY_SECONDS, SEARCH_SECONDS,
+            SWITCH_SECONDS, MAX_SWITCHES, AMBUSH_SECONDS;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("general");
@@ -61,6 +63,14 @@ public final class HorrorConfig {
         AI_DECISION_MIN=b.defineInRange("decisionMinTicks",40,20,200);
         AI_DECISION_MAX=b.defineInRange("decisionMaxTicks",100,20,200);
         AI_ENCOUNTER_LIMIT=b.defineInRange("maxEncounterSeconds",120,30,300);
+        b.pop(); b.push("predator");
+        SIGHT_RANGE=b.defineInRange("sightRangeBlocks",52,12,64);
+        HEARING_RANGE=b.defineInRange("hearingRangeBlocks",48,8,64);
+        MEMORY_SECONDS=b.defineInRange("memorySeconds",28,5,90);
+        SEARCH_SECONDS=b.defineInRange("searchSeconds",20,3,60);
+        SWITCH_SECONDS=b.defineInRange("targetSwitchCooldownSeconds",12,3,60);
+        MAX_SWITCHES=b.defineInRange("maxTargetSwitchesPerEncounter",3,0,8);
+        AMBUSH_SECONDS=b.defineInRange("ambushWaitSeconds",10,2,30);
         b.pop(); b.push("psychological");
         PSYCHOLOGICAL_ENABLED=b.define("enabled",true);
         SILHOUETTES=b.define("silhouettes",true);

@@ -16,6 +16,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.VanillaGameEvent;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -42,6 +44,18 @@ public final class Leshy {
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void projectile(EntityJoinLevelEvent event) { com.makar.leshy.compat.TaczBridge.projectile(event); }
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void environmentNoise(VanillaGameEvent event) {
+        if (!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)
+                || !(event.getCause() instanceof ServerPlayer player)) return;
+        var d=director(level.getServer());
+        if(d==null) return;
+        var type=event.getVanillaEvent();
+        if(type==GameEvent.BLOCK_OPEN || type==GameEvent.BLOCK_CLOSE)
+            d.queueEnvironmentNoise(player,event.getEventPosition(),4,HorrorConfig.HEARING_RANGE.get()*.35,"door");
+        else if(type==GameEvent.BLOCK_DESTROY)
+            d.queueEnvironmentNoise(player,event.getEventPosition(),7,HorrorConfig.HEARING_RANGE.get()*.60,"block break");
+    }
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void resistanceDamage(LivingDamageEvent event) {
         if (!(event.getEntity() instanceof StalkerEntity mob) || !(mob.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
