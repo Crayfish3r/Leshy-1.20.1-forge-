@@ -58,7 +58,7 @@ public final class EncounterResistance {
             // TaCZ can split one hit into two damage sources. A bounded sample prevents a shotgun or burst from instant banishment.
             if (now-hit.last > HIT_WINDOW) hit.pending=0;
             boolean gun=TaczBridge.bullet(source);
-            hit.pending=Math.min(8,hit.pending + Math.min(8,amount)*(gun?1:.35));
+            hit.pending=Math.min(8,hit.pending + Math.min(8,amount)*(gun?1:HorrorConfig.MELEE_SUPPRESSION.get()));
             hit.last=now; if (gun) hit.gunLast=now;
         }
         double multiplier = beamTotal > 0 ? HorrorConfig.LIT_DAMAGE_MULTIPLIER.get() : HorrorConfig.UNLIT_DAMAGE_MULTIPLIER.get();

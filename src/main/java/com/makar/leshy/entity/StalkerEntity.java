@@ -1,7 +1,9 @@
 package com.makar.leshy.entity;
 
 import com.makar.leshy.Leshy;
+import com.makar.leshy.ai.CombatPolicy;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -15,8 +17,9 @@ import net.minecraft.world.level.Level;
 public final class StalkerEntity extends PathfinderMob {
     private static final int CLOCK_MASK=(1<<29)-1;
     private static final EntityDataAccessor<Integer> VISUAL_PHASE=SynchedEntityData.defineId(StalkerEntity.class,EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> COMBAT_VISUAL=SynchedEntityData.defineId(StalkerEntity.class,EntityDataSerializers.INT);
     @Override protected void defineSynchedData() {
-        super.defineSynchedData(); entityData.define(VISUAL_PHASE,0);
+        super.defineSynchedData(); entityData.define(VISUAL_PHASE,0); entityData.define(COMBAT_VISUAL,0);
     }
     /** One atomic tracked value: 29-bit game tick + 3-bit state. Never changes server AI. */
     void syncVisualState(StalkerState state) {
@@ -30,16 +33,26 @@ public final class StalkerEntity extends PathfinderMob {
         int elapsed=(((int)level().getGameTime()&CLOCK_MASK)-(entityData.get(VISUAL_PHASE)>>>3))&CLOCK_MASK;
         return elapsed> CLOCK_MASK/2?0:Math.min(elapsed,1200);
     }
+    // Low 3 bits are attack+1; bits 3..4 encode motion (0 ground, 1 burst, 2 jump, 3 climb).
+    void syncCombat(CombatPolicy.Attack attack,int motion) {
+        if(!level().isClientSide) entityData.set(COMBAT_VISUAL,(attack==null?0:attack.ordinal()+1)|(motion<<3));
+    }
+    public CombatPolicy.Attack visualAttack() {
+        int id=(entityData.get(COMBAT_VISUAL)&7)-1;
+        return id>=0 && id<CombatPolicy.Attack.values().length?CombatPolicy.Attack.values()[id]:null;
+    }
+    public int visualMotion() {return (entityData.get(COMBAT_VISUAL)>>>3)&3;}
     public StalkerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
         setPersistenceRequired();
+        setMaxUpStep(1.0F);
         xpReward = 0;
         // Ground navigation; no door breaking or autonomous combat goals.
     }
     public static AttributeSupplier.Builder attributes() {
         return createMobAttributes().add(Attributes.MAX_HEALTH, 48.0)
-                .add(Attributes.MOVEMENT_SPEED, 0.30).add(Attributes.FOLLOW_RANGE, 64.0)
-                .add(Attributes.KNOCKBACK_RESISTANCE, 0.5).add(Attributes.ATTACK_DAMAGE, 6.0);
+                .add(Attributes.MOVEMENT_SPEED, 0.34).add(Attributes.FOLLOW_RANGE, 64.0)
+                .add(Attributes.KNOCKBACK_RESISTANCE, 0.90).add(Attributes.ATTACK_DAMAGE, 6.0);
     }
     @Override protected void registerGoals() { }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
@@ -53,7 +66,7 @@ public final class StalkerEntity extends PathfinderMob {
             if (director == null || !director.canTickStalker(this)) { discard(); return; }
             // Stop before crossing a forbidden boundary, including knockback from other entities.
             var next = position().add(getDeltaMovement());
-            if (!director.permitsStalkerPosition(serverLevel, next.x, next.z)) {
+            if (!serverLevel.hasChunkAt(BlockPos.containing(next)) || !director.permitsStalkerPosition(serverLevel, next.x, next.z)) {
                 discard(); return;
             }
         }

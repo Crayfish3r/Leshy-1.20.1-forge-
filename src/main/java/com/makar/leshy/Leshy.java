@@ -57,6 +57,11 @@ public final class Leshy {
             d.queueEnvironmentNoise(player,event.getEventPosition(),7,HorrorConfig.HEARING_RANGE.get()*.60,"block break");
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void closeAttack(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
+        if (!(event.getEntity() instanceof StalkerEntity mob) || !(mob.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        var d=director(level.getServer());if(d!=null) d.provoke(mob,event.getSource(),event.getAmount());
+    }
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void resistanceDamage(LivingDamageEvent event) {
         if (!(event.getEntity() instanceof StalkerEntity mob) || !(mob.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
         var d=director(level.getServer());

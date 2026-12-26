@@ -38,6 +38,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
         float phase=mob.visualPhaseTicks()+Mth.clamp(age-mob.tickCount,0,1);
         float amount=Mth.clamp(limbSwingAmount,0,1);
         float gait=limbSwing*.82F;
+        int motion=mob.visualMotion();
         boolean fast=state==StalkerState.CHASING || state==StalkerState.RETREATING;
         float stride=(fast?1.15F:.66F)*amount;
         legL.xRot=Mth.cos(gait)*stride; legR.xRot=Mth.cos(gait+Mth.PI)*stride;
@@ -58,13 +59,18 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
             }
             case CHASING -> {
                 float blend=smooth(phase/5F);
+                if(motion==1) {torso.xRot+=.24F;head.xRot-=.18F;armL.zRot-=.22F;armR.zRot+=.22F;}
                 torso.xRot+=.38F*blend; head.xRot-=.23F*blend;
                 armL.xRot-=.60F*blend; armR.xRot-=.60F*blend;
                 foreL.xRot-=.35F*blend; foreR.xRot-=.35F*blend;
             }
             case WINDUP -> {
-                // The authoritative strike occurs at tick 12. Draw back then lunge.
-                float draw=smooth(phase/7F), slash=smooth((phase-7F)/5F);
+                var attack=mob.visualAttack();
+                int strike=attack==null?9:attack.first;
+                float local=phase;
+                if(attack==com.makar.leshy.ai.CombatPolicy.Attack.COMBO && phase>=13) {local=phase-13;strike=8;}
+                float wind=Math.max(3,strike-4);
+                float draw=smooth(local/wind), slash=smooth((local-wind)/4F);
                 torso.xRot=.08F-.25F*draw+.60F*slash;
                 torso.yRot=.27F*draw-.42F*slash;
                 armR.xRot=-.35F-2.0F*draw+1.55F*slash;
@@ -72,12 +78,17 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
                 foreR.xRot=-.15F-.8F*draw+.75F*slash;
                 armL.xRot=-.30F-.45F*draw-.30F*slash;
                 head.xRot=-torso.xRot*.65F;
+                if(attack==com.makar.leshy.ai.CombatPolicy.Attack.HEAVY) {armL.xRot=armR.xRot;armL.zRot=-armR.zRot;foreL.xRot=foreR.xRot;}
+                else if(attack==com.makar.leshy.ai.CombatPolicy.Attack.COMBO && phase>=13) {float x=armL.xRot;armL.xRot=armR.xRot;armR.xRot=x;torso.yRot=-torso.yRot;}
+                else if(attack==com.makar.leshy.ai.CombatPolicy.Attack.LUNGE) {torso.xRot+=.32F*draw;armL.xRot-=.75F*draw;armR.xRot-=.30F*draw;}
             }
             case RETREATING -> {
                 torso.xRot+=.29F; head.xRot-=.1F;
                 armL.zRot-=.18F; armR.zRot+=.18F;
             }
         }
+        if(motion==2) {legL.xRot=-.65F;legR.xRot=-.35F;shinL.xRot=.75F;shinR.xRot=.95F;torso.xRot+=.22F;}
+        else if(motion==3) {float cycle=Mth.sin(age*.48F);armL.xRot=-1.85F+cycle*.5F;armR.xRot=-1.85F-cycle*.5F;legL.xRot=cycle*.55F;legR.xRot=-cycle*.55F;torso.xRot=.20F;}
     }
     @Override public void renderToBuffer(PoseStack pose,VertexConsumer out,int light,int overlay,float r,float g,float b,float a) {
         root.render(pose,out,light,overlay,r,g,b,a);

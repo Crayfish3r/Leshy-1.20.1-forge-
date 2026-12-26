@@ -29,11 +29,19 @@ public final class HorrorCommands {
         for(var intent:com.makar.leshy.ai.UtilityBrain.Intent.values())
             force.then(Commands.literal(intent.name().toLowerCase(java.util.Locale.ROOT)).executes(c->with(c.getSource(),d->d.debugIntent(intent))));
         ai.then(force);
+        var combat=Commands.literal("combat").executes(c->with(c.getSource(),HorrorDirector::combatStatus));
+        var attack=Commands.literal("attack");
+        for(var type:com.makar.leshy.ai.CombatPolicy.Attack.values())
+            attack.then(Commands.literal(type.name().toLowerCase(java.util.Locale.ROOT)).executes(c->with(c.getSource(),d->d.debugAttack(type))));
+        combat.then(attack);
+        combat.then(Commands.literal("burst").executes(c->with(c.getSource(),d->d.debugMovement(false))));
+        combat.then(Commands.literal("jump").executes(c->with(c.getSource(),d->d.debugMovement(true))));
         dispatcher.register(Commands.literal("leshy").requires(s -> s.hasPermission(2))
                 .executes(c -> with(c.getSource(), HorrorDirector::status))
                 .then(cues)
                 .then(profile)
                 .then(ai)
+                .then(combat)
                 .then(Commands.literal("paranormal").executes(c->with(c.getSource(),HorrorDirector::paranormalStatus)))
                 .then(Commands.literal("predator").executes(c->with(c.getSource(),HorrorDirector::predatorStatus))
                     .then(Commands.literal("memory").executes(c->with(c.getSource(),HorrorDirector::predatorStatus)))

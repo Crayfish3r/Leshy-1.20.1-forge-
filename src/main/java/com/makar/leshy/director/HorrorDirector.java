@@ -260,6 +260,12 @@ public final class HorrorDirector {
         if (!ownsStalker(mob) || !canTickStalker(mob)) return amount;
         return encounter.resistanceDamage(source,amount,tick);
     }
+    public void provoke(StalkerEntity mob,net.minecraft.world.damagesource.DamageSource source,float amount) {
+        if(ownsStalker(mob) && canTickStalker(mob)) encounter.provoke(source,amount);
+    }
+    public String combatStatus() {return encounter==null?"No active encounter":encounter.combatStatus();}
+    public String debugAttack(com.makar.leshy.ai.CombatPolicy.Attack attack) {return encounter==null?"Rejected: no active encounter":encounter.debugAttack(attack,tick);}
+    public String debugMovement(boolean jump) {return encounter==null?"Rejected: no active encounter":encounter.debugMovement(jump,tick);}
     public String resistanceStatus() {
         return com.makar.leshy.compat.TaczBridge.status()+" | "+flashier.status()+" | "+encounterStatus();
     }

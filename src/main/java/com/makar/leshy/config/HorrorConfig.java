@@ -27,6 +27,9 @@ public final class HorrorConfig {
     public static final ForgeConfigSpec.IntValue ABILITY_COOLDOWN, ABILITY_LIMIT, PHASE_TICKS, SHIFT_RANGE, FEINT_SECONDS;
     public static final ForgeConfigSpec.BooleanValue PARANOIA_ENABLED, RETALIATION, SILENCE, MIRROR, ALLY, FLICKER, PERIPHERAL;
     public static final ForgeConfigSpec.DoubleValue PURSUIT_BOOST, PARANOIA_CHANCE;
+    public static final ForgeConfigSpec.BooleanValue ADVANCED_COMBAT, JUMP_ENABLED, CLIMB_ENABLED;
+    public static final ForgeConfigSpec.DoubleValue BURST_FACTOR, MELEE_SUPPRESSION;
+    public static final ForgeConfigSpec.IntValue BURST_TICKS, BURST_COOLDOWN, RETALIATION_SECONDS;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("general");
@@ -108,6 +111,14 @@ public final class HorrorConfig {
         b.pop(); b.push("combatPolish");
         RETALIATION=b.define("retaliateWhenStruck",true);
         PURSUIT_BOOST=b.defineInRange("pursuitSpeedFactor",1.25,1.0,1.5);
+        ADVANCED_COMBAT=b.define("advancedCombat",true);
+        JUMP_ENABLED=b.define("obstacleJumps",true);
+        CLIMB_ENABLED=b.define("climbLadders",true);
+        BURST_FACTOR=b.defineInRange("burstSpeedFactor",1.35,1.0,1.7);
+        BURST_TICKS=b.defineInRange("burstTicks",28,10,60);
+        BURST_COOLDOWN=b.defineInRange("burstCooldownTicks",100,40,300);
+        RETALIATION_SECONDS=b.defineInRange("retaliationSeconds",16,5,45);
+        MELEE_SUPPRESSION=b.defineInRange("nonGunSuppressionMultiplier",.08,0.0,1.0);
         b.pop(); b.push("resistance");
         RESISTANCE_ENABLED=b.define("enabled",true);
         LIGHT_RATE=b.defineInRange("lightPressurePerSecond",14.0,0.0,60.0);

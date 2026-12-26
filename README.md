@@ -1,4 +1,4 @@
-# LESHY 0.5.4 — Paranoia
+# LESHY 0.5.5 — Paranoia
 
 Текущий патч: [PARANOIA-0.5.4.md](PARANOIA-0.5.4.md). Требуется 0.5.3. Сетевой протокол 4: обновить сервер и всех клиентов. Включено исправление пассивности и частичных маршрутов. Ниже — историческая документация.
 
@@ -129,3 +129,8 @@ STALK не переходит к нападению: после FOLLOWING нач
 ## 0.5.1 Intelligence
 
 Нелинейный Utility AI, пять архетипов, восемь внутренних характеристик, ускоренные OP-команды. См. [INTELLIGENCE-0.5.1.md](INTELLIGENCE-0.5.1.md) для описания настроек и команд.
+
+
+## 0.5.5 — Against the Dark
+
+See `AGAINST-THE-DARK-0.5.5.md` for combat, traversal, OP commands and verification. Protocol 5; update all clients.
