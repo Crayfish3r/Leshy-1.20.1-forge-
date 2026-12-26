@@ -80,8 +80,9 @@ public final class HorrorClient {
     }
     public static void receive(HorrorPacket packet) {
         Minecraft mc=Minecraft.getInstance();sync(mc);
+        if(mc.level==null || !mc.level.dimension().location().equals(packet.dimension())) return;
         if(packet.kind()==CueKind.CLEAR) { clear();return; }
-        if(!ready(mc) || !mc.level.dimension().location().equals(packet.dimension())) return;
+        if(!ready(mc)) return;
         Vec3 point=new Vec3(packet.x(),packet.y(),packet.z());
         if(mc.player.distanceToSqr(point)>64*64) return;
         var kind=packet.kind();
@@ -89,7 +90,9 @@ public final class HorrorClient {
         if(kind==CueKind.SILENCE) {
             if(ClientHorrorConfig.SILENCE.get() && ClientHorrorConfig.AUDIO.get()) {
                 silenceUntil=tick+kind.duration;
+                for(var sound:sounds) mc.getSoundManager().stop(sound.sound());
                 mc.getSoundManager().stop(null,SoundSource.AMBIENT);mc.getSoundManager().stop(null,SoundSource.WEATHER);
+                sounds.clear(); // stopped instances must not occupy the bounded queue
             }
             return;
         }
@@ -108,7 +111,7 @@ public final class HorrorClient {
                 for(AbstractClientPlayer candidate:mc.level.players()) if(candidate!=mc.player && candidate.isAlive() && !candidate.isSpectator()
                         && candidate.distanceToSqr(mc.player)<best) { ally=candidate;best=candidate.distanceToSqr(mc.player); }
                 if(ally==null) return;
-                allyModel=new PlayerModel<>(mc.getEntityModels().bakeLayer(ModelLayers.PLAYER),false);
+                if(allyModel==null) allyModel=new PlayerModel<>(mc.getEntityModels().bakeLayer(ModelLayers.PLAYER),false);
             }
             illusions.addLast(new Illusion(point,tick+kind.duration,yaw,kind,ally));
             if(model==null) model=new LeshyModel(mc.getEntityModels().bakeLayer(StalkerRenderer.LAYER));
@@ -133,7 +136,7 @@ public final class HorrorClient {
         Minecraft mc=Minecraft.getInstance();
         for(var s:sounds) mc.getSoundManager().stop(s.sound());
         sounds.clear();illusions.clear();model=null;pressureUntil=stingUntil=0;
-        pressureStrength=stingStrength=0; silenceUntil=mirrorUntil=flickerUntil=mirrorDue=0;mirrorLast=mirrorPoint=null;mirrorTravel=0;mirrorExtra=false;allyModel=null;
+        pressureStrength=stingStrength=flickerStrength=0; silenceUntil=mirrorUntil=flickerUntil=mirrorDue=0;mirrorLast=mirrorPoint=null;mirrorTravel=0;mirrorExtra=false;allyModel=null;
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) { clear();level=null;player=null; }
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {

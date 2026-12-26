@@ -29,7 +29,7 @@ final class PursuitTraversal {
     private Vec3 expected;
     private boolean routeWater;
     private Direction wall;
-    private int jumps,climbs,doors,swims,aborts;
+    private int jumps,climbs,doors,swims,aborts,probeBudget,probeExhausted;
     PursuitTraversal(HorrorDirector d,StalkerEntity m,ServerLevel l){director=d;mob=m;level=l;}
     private static TraversalGeometry.Point pt(Vec3 p){return new TraversalGeometry.Point(p.x,p.y,p.z);}
     private static Vec3 vec(TraversalGeometry.Point p){return new Vec3(p.x(),p.y(),p.z());}
@@ -46,8 +46,8 @@ final class PursuitTraversal {
         return true;
     }
     static boolean segmentSafe(HorrorDirector d,StalkerEntity m,ServerLevel l,Vec3 a,Vec3 b,boolean water){
-        int steps=Math.max(1,(int)Math.ceil(a.distanceTo(b)/.12));
-        if(steps>10)return false;
+        int steps=com.makar.leshy.ai.StabilityPolicy.segmentSamples(a.distanceTo(b));
+        if(steps==0)return false;
         for(int i=1;i<=steps;i++)if(!safeAt(d,m,l,a.lerp(b,i/(double)steps),water))return false;
         return true;
     }
@@ -61,14 +61,22 @@ final class PursuitTraversal {
     void cancel(){route=List.of();index=0;mode=0;expected=null;wall=null;mob.clearTraversal();}
     boolean active(){return !route.isEmpty();}
     int motion(){return mode;}
-    String status(){return "jump="+jumps+" climb="+climbs+" doors="+doors+" swimTicks="+swims+" aborts="+aborts+" traversal="+switch(mode){case 2->"jump";case 3->"climb";case 4->"swim";default->"ground";};}
+    String status(){return "jump="+jumps+" climb="+climbs+" doors="+doors+" swimTicks="+swims+" aborts="+aborts+" probeLimit="+probeExhausted+" traversal="+switch(mode){case 2->"jump";case 3->"climb";case 4->"swim";default->"ground";};}
     private boolean queue(Vec3 p,boolean water){
         if(!segmentSafe(director,mob,level,mob.position(),p,water))return false;
         mob.getNavigation().stop();mob.queueTraversal(p,water);return true;
     }
     private boolean start(List<TraversalGeometry.Point> path,int visual,long now,Direction support,boolean water){
         Vec3 last=mob.position();
-        for(var point:path){Vec3 p=vec(point);if(!segmentSafe(director,mob,level,last,p,water))return false;last=p;}
+        for(var point:path){
+            Vec3 p=vec(point);
+            int steps=com.makar.leshy.ai.StabilityPolicy.segmentSamples(last.distanceTo(p));
+            if(steps==0)return false;
+            if(probeBudget<steps){if(probeBudget>=0)probeExhausted++;probeBudget=-1;return false;}
+            probeBudget-=steps;
+            if(!segmentSafe(director,mob,level,last,p,water))return false;
+            last=p;
+        }
         if(path.isEmpty()||!ground(last))return false;
         route=path;index=0;mode=visual;wall=support;routeWater=water;until=now+path.size()+5;expected=null;
         if(!tickJump(now)){cancel();return false;}
@@ -161,6 +169,7 @@ final class PursuitTraversal {
     boolean tryMove(Vec3 known,long now,boolean manual,String type){
         if((!manual&&now<nextJump)||active()||(!mob.onGround()&&!mob.isInWater()))return false;
         nextJump=now+HorrorConfig.TRAVERSAL_COOLDOWN.get();
+        probeBudget=com.makar.leshy.ai.StabilityPolicy.TRAVERSAL_PROBES;
         Vec3 p=mob.position(), diff=known.subtract(p),dir=new Vec3(diff.x,0,diff.z).normalize();
         if(dir.lengthSqr()<.5)dir=new Vec3(mob.getLookAngle().x,0,mob.getLookAngle().z).normalize();
         if(dir.lengthSqr()<.5)return false;

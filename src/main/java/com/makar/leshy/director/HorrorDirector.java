@@ -29,6 +29,7 @@ public final class HorrorDirector {
     private final Map<UUID, PlayerState> players = new HashMap<>();
     private record Noise(Vec3 point,double amount,double radius,String source) {}
     private final Map<UUID,Noise> pendingNoise = new HashMap<>();
+    private final Set<UUID> pendingDeaths = new HashSet<>();
     private final ArrayDeque<String> recent = new ArrayDeque<>();
     private long tick, nextPlanAt, lastDayTime = Long.MIN_VALUE, nightId = Long.MIN_VALUE;
     private ServerLevel nightLevel;
@@ -51,6 +52,13 @@ public final class HorrorDirector {
     }
     public void tick() {
         tick++;
+        // LivingDeathEvent is fired inside hurt(), before other mods may cancel death.
+        // Resolve on the next director tick, never tear down a running strike callback.
+        for (UUID dead : List.copyOf(pendingDeaths)) {
+            ServerPlayer p=server.getPlayerList().getPlayer(dead);
+            if(p!=null && !p.isAlive()) resetPresence(p);
+        }
+        pendingDeaths.clear();
         ServerLevel level = null;
         if (!paused && HorrorConfig.ENABLED.get()) {
             for (ServerLevel candidate : server.getAllLevels()) {
@@ -58,10 +66,10 @@ public final class HorrorDirector {
             }
         }
         // A frozen world clock is not an endless hunt. Do not alter the gamerule.
-        if (level == null || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) { endNight(); return; }
+        if (level == null || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) { if(nightLevel!=null) endNight(); return; }
         long time = level.getDayTime();
         NightPhase current = NightPhase.at(time);
-        if (current == NightPhase.DAY) { endNight(); return; }
+        if (current == NightPhase.DAY) { if(nightLevel!=null) endNight(); return; }
         long id = Math.floorDiv(time, 24000L);
         if (level != nightLevel || id != nightId || time < lastDayTime) {
             endNight();
@@ -97,7 +105,7 @@ public final class HorrorDirector {
         nextEncounterAt = 0;
         if (nightLevel != null) Leshy.LOG.info("Night {} closed: {} plans, {} hunt plans", nightId, plans, hunts);
         nightLevel = null; nightId = Long.MIN_VALUE; lastDayTime = Long.MIN_VALUE;
-        phase = NightPhase.DAY; archetype=null; players.clear(); pendingNoise.clear(); plans = hunts = 0; nextPlanAt = 0;
+        phase = NightPhase.DAY; archetype=null; players.clear(); pendingNoise.clear(); pendingDeaths.clear(); plans = hunts = 0; nextPlanAt = 0;
         // Recent bounded diagnostic history survives dawn; no live targets retained.
     }
     private long interval() {
@@ -222,6 +230,7 @@ public final class HorrorDirector {
             if(kind==DirectorPolicy.Kind.STALK && (phase==NightPhase.AWAKENING || s.pressure<30)) return null;
         }
         if(!startEncounter(target,kind,debug))return null;
+        if(encounter==null || !encounter.mob().isAlive() || encounter.mob().isRemoved()) return null;
         UUID spawned=encounter.mob().getUUID();
         if(!debug) {
             if(kind==DirectorPolicy.Kind.HUNT) hunts++;
@@ -253,11 +262,8 @@ public final class HorrorDirector {
     }
     public boolean ownsStalker(StalkerEntity mob) { return encounter != null && encounter.mob() == mob; }
     public boolean permitsStalkerPosition(ServerLevel level, double x, double z) {
-        if (level != nightLevel || !bridge.permitsPosition(level, x, z)) return false;
-        // Small no-spawn/no-walk margin around sanctuary boundaries, including narrow corners.
-        for (int dx = -2; dx <= 2; dx += 2) for (int dz = -2; dz <= 2; dz += 2)
-            if ((dx != 0 || dz != 0) && !bridge.permitsPosition(level, x+dx,z+dz)) return false;
-        return true;
+        // Preserve the exact existing two-block margin, without repeated dimension lookups.
+        return level==nightLevel && bridge.permitsPositionWithMargin(level,x,z,2);
     }
     private boolean liveNight() {
         return !paused && HorrorConfig.ENABLED.get() && HorrorConfig.STALKER_ENABLED.get()
@@ -325,7 +331,12 @@ public final class HorrorDirector {
         if(debug && encounter!=null) stopEncounter("admin replacement");
         // Claim before addFreshEntity, because EntityJoinLevelEvent checks ownership synchronously.
         encounter = candidate;
-        if (!candidate.spawn()) { candidate.discard(); encounter = null; remember("spawn rejected by world/event"); return false; }
+        boolean added=candidate.spawn();
+        if (!added || encounter!=candidate || candidate.mob().isRemoved() || !candidate.mob().isAlive()) {
+            candidate.discard();
+            if(encounter==candidate) encounter=null;
+            remember("spawn rejected/interrupted by world/event"); return false;
+        }
         remember("spawned " + kind + " " + candidate.status());
         return true;
     }
@@ -390,7 +401,11 @@ public final class HorrorDirector {
         psychology.reset(target);
         return "Cleared cues for "+target.getGameProfile().getName();
     }
+    public void queueDeath(ServerPlayer player) {
+        if(server.isSameThread() && nightLevel!=null) pendingDeaths.add(player.getUUID());
+    }
     public void resetPresence(ServerPlayer player) {
+        pendingDeaths.remove(player.getUUID());
         nightmare.resetPlayer(player.getUUID(),tick);
         psychology.reset(player);
         pendingNoise.remove(player.getUUID());
@@ -406,7 +421,9 @@ public final class HorrorDirector {
         queueEnvironmentNoise(player,player.position(),12,HorrorConfig.HEARING_RANGE.get(),"gunshot");
     }
     public void queueEnvironmentNoise(ServerPlayer player,Vec3 point,double amount,double radius,String source) {
-        if(server.isSameThread() && nightLevel!=null && !paused && player.serverLevel()==nightLevel)
+        if(server.isSameThread() && nightLevel!=null && !paused && player.serverLevel()==nightLevel
+                && point!=null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z)
+                && Double.isFinite(amount) && amount>0 && Double.isFinite(radius) && radius>0)
             pendingNoise.merge(player.getUUID(),new Noise(point,amount,radius,source),(a,b)->b.radius()>=a.radius()?b:a);
     }
     /** Optional server-side integration for gunshots or other real, validated noise sources. */
@@ -424,7 +441,7 @@ public final class HorrorDirector {
     }
     public String status() {
         long active = players.values().stream().filter(p -> p.active).count();
-        return String.format(Locale.ROOT, "LESHY 0.5.6 | %s | enabled=%s paused=%s automatic=%s | phase=%s mood=%s night=%s | eligible=%d tracked=%d | plans=%d/%d hunts=%d/%d | next=%ss",
+        return String.format(Locale.ROOT, "LESHY 0.5.7 | %s | enabled=%s paused=%s automatic=%s | phase=%s mood=%s night=%s | eligible=%d tracked=%d | plans=%d/%d hunts=%d/%d | next=%ss",
                 bridge.mode(), HorrorConfig.ENABLED.get(), paused, automatic, phase, nightLevel == null ? "-" : mood, nightLevel == null ? "-" : nightId,
                 active, players.size(), plans, HorrorConfig.MAX_EVENTS.get(), hunts, HorrorConfig.MAX_HUNTS.get(), nightLevel == null ? "-" : Math.max(0, (nextPlanAt - tick + 19) / 20)) + " | " + encounterStatus() + " | " + nightmare.status(tick);
     }

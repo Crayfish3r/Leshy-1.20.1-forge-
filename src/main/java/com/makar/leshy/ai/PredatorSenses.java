@@ -39,8 +39,13 @@ public final class PredatorSenses {
         contacts.put(p.getUUID(),new Contact(blur(p.position(),3),Vec3.ZERO,now,.65,false,"lead"));
     }
     public void confirmHit(ServerPlayer p,long now) {
+        confirmSight(p,now,"close attack");
+    }
+    public void confirmSight(ServerPlayer p,long now,String source) {
         visible.add(p.getUUID());
-        contacts.put(p.getUUID(),new Contact(p.position(),Vec3.ZERO,now,1,true,"close attack"));
+        Contact old=contacts.get(p.getUUID());
+        Vec3 velocity=old!=null && old.sight() && now-old.time()<=15?old.velocity():Vec3.ZERO;
+        contacts.put(p.getUUID(),new Contact(p.position(),velocity,now,1,true,source));
     }
     private Vec3 blur(Vec3 p,double radius) {
         double angle=random.nextDouble()*Math.PI*2, r=Math.sqrt(random.nextDouble())*radius;
@@ -67,9 +72,10 @@ public final class PredatorSenses {
     }
     /** Source point is captured on the server. Occlusion muffles sound, not perfect hearing. */
     public void noise(ServerPlayer p,Vec3 origin,double radius,long now,String source) {
-        if(p.serverLevel()!=level || !director.validEncounterTarget(p) || radius<=0 || !loadedRay(mob.getEyePosition(),origin)) return;
+        if(p.serverLevel()!=level || !Double.isFinite(radius) || radius<=0) return;
+        radius=Math.min(radius,HorrorConfig.HEARING_RANGE.get());
         double distance=mob.position().distanceTo(origin);
-        if(distance>radius) return;
+        if(!Double.isFinite(distance) || distance>radius || !director.validEncounterTarget(p) || !loadedRay(mob.getEyePosition(),origin)) return;
         boolean clear=level.clip(new net.minecraft.world.level.ClipContext(mob.getEyePosition(),origin.add(0,.5,0),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,mob)).getType()==net.minecraft.world.phys.HitResult.Type.MISS;
         double effective=radius*(clear?1:.55);

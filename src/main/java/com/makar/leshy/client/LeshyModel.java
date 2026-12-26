@@ -11,6 +11,8 @@ import net.minecraft.util.Mth;
 /** Articulated creature with state-driven animation; visual only. */
 public final class LeshyModel extends EntityModel<StalkerEntity> {
     private final ModelPart root, hips, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR;
+    private final ModelPart[] attackParts;
+    private final float[] neutralAttackPose=new float[18];
     public LeshyModel(ModelPart root) {
         this.root=root;
         hips=root.getChild("hips"); torso=hips.getChild("torso"); head=torso.getChild("head");
@@ -18,6 +20,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
         foreL=armL.getChild("fore_l"); foreR=armR.getChild("fore_r");
         legL=hips.getChild("leg_l"); legR=hips.getChild("leg_r");
         shinL=legL.getChild("shin_l"); shinR=legR.getChild("shin_r");
+        attackParts=new ModelPart[]{torso,head,armL,armR,foreL,foreR};
     }
     private static float smooth(float x) { x=Mth.clamp(x,0,1); return x*x*(3-2*x); }
     private void reset() { root.getAllParts().forEach(ModelPart::resetPose); }
@@ -49,7 +52,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
         head.yRot=Mth.clamp(yaw*(float)(Math.PI/180.0),-.75F,.75F);
         head.xRot=Mth.clamp(pitch*(float)(Math.PI/180.0),-.45F,.45F)-torso.xRot*.65F;
         switch(state) {
-            case OBSERVING -> { head.zRot+=.13F; }
+            case OBSERVING -> { head.zRot+=.10F+.08F*Mth.sin(age*.035F); }
             case FOLLOWING -> { torso.xRot+=.09F*amount; foreL.xRot-=.18F*amount; foreR.xRot-=.18F*amount; }
             case MANIFESTING -> {
                 float lift=smooth(phase/12F);
@@ -65,6 +68,9 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
                 foreL.xRot-=.35F*blend; foreR.xRot-=.35F*blend;
             }
             case WINDUP -> {
+                for(int i=0;i<attackParts.length;i++) {
+                    ModelPart part=attackParts[i];neutralAttackPose[i*3]=part.xRot;neutralAttackPose[i*3+1]=part.yRot;neutralAttackPose[i*3+2]=part.zRot;
+                }
                 var attack=mob.visualAttack();
                 int strike=attack==null?9:attack.first;
                 float local=phase;
@@ -81,6 +87,13 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
                 if(attack==com.makar.leshy.ai.CombatPolicy.Attack.HEAVY) {armL.xRot=armR.xRot;armL.zRot=-armR.zRot;foreL.xRot=foreR.xRot;}
                 else if(attack==com.makar.leshy.ai.CombatPolicy.Attack.COMBO && phase>=13) {float x=armL.xRot;armL.xRot=armR.xRot;armR.xRot=x;torso.yRot=-torso.yRot;}
                 else if(attack==com.makar.leshy.ai.CombatPolicy.Attack.LUNGE) {torso.xRot+=.32F*draw;armL.xRot-=.75F*draw;armR.xRot-=.30F*draw;}
+                int finalStrike=attack==null?9:Math.max(attack.first,attack.second);
+                int duration=attack==null?13:attack.duration;
+                float weight=smooth(phase/3F)*(1F-smooth((phase-finalStrike)/Math.max(1F,duration-finalStrike)));
+                for(int i=0;i<attackParts.length;i++) {
+                    ModelPart part=attackParts[i];part.xRot=Mth.lerp(weight,neutralAttackPose[i*3],part.xRot);
+                    part.yRot=Mth.lerp(weight,neutralAttackPose[i*3+1],part.yRot);part.zRot=Mth.lerp(weight,neutralAttackPose[i*3+2],part.zRot);
+                }
             }
             case RETREATING -> {
                 torso.xRot+=.29F; head.xRot-=.1F;
@@ -88,7 +101,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
             }
         }
         if(motion==2) {legL.xRot=-.65F;legR.xRot=-.35F;shinL.xRot=.75F;shinR.xRot=.95F;torso.xRot+=.22F;}
-        else if(motion==4) {float cycle=Mth.sin(age*.55F);torso.xRot=.88F;head.xRot=-.65F;armL.xRot=-1.05F+cycle*.85F;armR.xRot=-1.05F-cycle*.85F;legL.xRot=cycle*.45F;legR.xRot=-cycle*.45F;shinL.xRot=.4F;shinR.xRot=.4F;}
+        else if(motion==4) {float cycle=Mth.sin(age*.55F);if(state!=StalkerState.WINDUP){torso.xRot=.88F;head.xRot=-.65F;armL.xRot=-1.05F+cycle*.85F;armR.xRot=-1.05F-cycle*.85F;}legL.xRot=cycle*.45F;legR.xRot=-cycle*.45F;shinL.xRot=.4F;shinR.xRot=.4F;}
         else if(motion==3) {float cycle=Mth.sin(age*.48F);armL.xRot=-1.85F+cycle*.5F;armR.xRot=-1.85F-cycle*.5F;legL.xRot=cycle*.55F;legR.xRot=-cycle*.55F;torso.xRot=.20F;}
     }
     @Override public void renderToBuffer(PoseStack pose,VertexConsumer out,int light,int overlay,float r,float g,float b,float a) {

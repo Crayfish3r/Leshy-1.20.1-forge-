@@ -75,10 +75,10 @@ public final class Leshy {
         var d = director(event.getLevel().getServer());
         if (d == null || !d.ownsStalker(mob)) event.setCanceled(true);
     }
-    @SubscribeEvent public void death(LivingDeathEvent event) {
+    @SubscribeEvent(priority = EventPriority.LOWEST) public void death(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer p) {
             var d = director(p.serverLevel().getServer());
-            if (d != null) d.resetPresence(p);
+            if (d != null) d.queueDeath(p);
         }
     }
     public static HorrorDirector director(MinecraftServer server) {

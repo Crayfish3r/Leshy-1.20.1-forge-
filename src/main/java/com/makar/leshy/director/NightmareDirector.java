@@ -112,7 +112,11 @@ final class NightmareDirector {
             if(!active.contains(s)) continue;
             if(!s.debug && (!automatic || !HorrorConfig.NIGHTMARE_ENABLED.get())) {finish(s,now,"automatic disabled",true);continue;}
             if(now>=s.expires || !validate(s,now)) {finish(s,now,"expired/protected/anchor lost",true);continue;}
-            if(s.physical!=null) continue; // wait for exact encounter end callback, no extra pressure during chase
+            if(s.physical!=null) {
+                // A reentrant event or foreign removal must not leave a story waiting forever.
+                if(!host.storyEncounterAlive(s.physical)) finish(s,now,"physical encounter missing",true);
+                continue;
+            }
             if(now<s.due) continue;
             if(!s.debug && encounter!=null && s.members.stream().map(this::player).filter(Objects::nonNull).anyMatch(p->nearEncounter(p,encounter))) {
                 finish(s,now,"other physical encounter",false);continue;
@@ -175,6 +179,7 @@ final class NightmareDirector {
                 if(!s.debug) {NightmarePolicy.remember(h.cues,sent,4);host.storyCueDelivered(id,beat.act());}
             }
         }
+        if(!active.contains(s))return;
         if(!s.debug && !s.announced && s.delivered>0) {s.announced=true;host.storyAtmosphere(anchor);}
         if(!active.contains(s))return;
         host.storyLog("story "+s.story+" "+beat.act()+" group="+s.members.size()+" deliveredTotal="+s.delivered);

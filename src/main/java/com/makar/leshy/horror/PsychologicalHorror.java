@@ -166,7 +166,7 @@ public final class PsychologicalHorror {
         for(UUID id:List.copyOf(playing)) {
             ServerPlayer p=server.getPlayerList().getPlayer(id); Session s=sessions.get(id);
             if(p==null || !eligible(p)) clearActive(id);
-            else if(s==null || now>=s.activeUntil) playing.remove(id);
+            else if(s==null || now>=s.activeUntil) clearActive(id);
         }
         if(encounter==null || encounter.mob().isRemoved() || !encounter.mob().isAlive()) return;
         ServerPlayer p=server.getPlayerList().getPlayer(target);
@@ -207,6 +207,8 @@ public final class PsychologicalHorror {
             lastStepPosition=live?encounter.mob().position():null; nextCreatureStep=now;
         }
         if(!live) return;
+        // Remove expired listeners, but retain anyone with a live cue for encounter-end cleanup.
+        if(now%5==0) creatureListeners.removeIf(listener->!playing.contains(listener));
         if(encounter.phased()) { lastStepPosition=encounter.mob().position(); return; }
         var mob=encounter.mob(); var state=encounter.state();
         if(state!=audibleState) {
@@ -252,7 +254,11 @@ public final class PsychologicalHorror {
         if(p!=null) HorrorNetwork.clear(p);
         Session s=sessions.get(id);if(s!=null)s.activeUntil=0;
     }
-    public void reset(ServerPlayer p) { clearActive(p.getUUID()); }
+    public void reset(ServerPlayer p) {
+        UUID id=p.getUUID();
+        if(playing.contains(id)) clearActive(id);
+        else HorrorNetwork.clear(p); // explicit reset also reaches a lagging client
+    }
     public void end() {
         for(UUID id:List.copyOf(playing)) clearActive(id);
         playing.clear();sessions.clear();encounterTarget=null;

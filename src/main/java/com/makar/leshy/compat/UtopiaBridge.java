@@ -43,15 +43,25 @@ public final class UtopiaBridge {
     }
     /** Spatial policy is also applied to spawn, navigation and the entity's actual position. */
     public boolean permitsPosition(ServerLevel level, double x, double z) {
-        if (!supports(level)) return false;
-        if (!present) return true;
+        return permitsPositionWithMargin(level,x,z,0);
+    }
+    /** Same exact nine spatial probes, with one dimension check instead of nine reflective calls. */
+    public boolean permitsPositionWithMargin(ServerLevel level,double x,double z,int margin) {
+        if(!Double.isFinite(x) || !Double.isFinite(z) || !supports(level))return false;
+        if(!present)return true;
         try {
-            String zone = (String) area.invoke(null, level, x, z);
-            return switch (zone) {
-                case "PORT", "TISHINA", "NEUTRAL", "MARKET", "PIER", "FACTORY", "RED" -> true;
-                default -> false;
-            };
+            if(!allowedZone(level,x,z))return false;
+            if(margin>0)for(int dx=-margin;dx<=margin;dx+=margin)for(int dz=-margin;dz<=margin;dz+=margin)
+                if((dx!=0||dz!=0)&&!allowedZone(level,x+dx,z+dz))return false;
+            return true;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) { fail(e); return false; }
+    }
+    private boolean allowedZone(ServerLevel level,double x,double z) throws ReflectiveOperationException {
+        String zone=(String)area.invoke(null,level,x,z);
+        return switch(zone) {
+            case "PORT", "TISHINA", "NEUTRAL", "MARKET", "PIER", "FACTORY", "RED" -> true;
+            default -> false;
+        };
     }
     public Access access(ServerPlayer p) {
         if (!supports(p.serverLevel())) return DENIED;

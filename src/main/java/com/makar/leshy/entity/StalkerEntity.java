@@ -58,6 +58,26 @@ public final class StalkerEntity extends PathfinderMob {
         getNavigation().setCanFloat(HorrorConfig.SWIM_ENABLED.get());
     }
     @Override public boolean canBreatheUnderwater() {return level().isClientSide || HorrorConfig.SWIM_ENABLED.get() || super.canBreatheUnderwater();}
+    /** Validate actual movement, not the previous tick's velocity. Vanilla may change it in travel(). */
+    @Override public void move(MoverType type,Vec3 displacement) {
+        if(level() instanceof ServerLevel l) {
+            var d=Leshy.director(l.getServer());
+            if(d!=null && d.ownsStalker(this)) {
+                if(!d.canTraverseStalker(this)) {discard();return;}
+                int steps=com.makar.leshy.ai.StabilityPolicy.movementSamples(displacement.x,displacement.y,displacement.z);
+                if(steps==0) {getNavigation().stop();setDeltaMovement(Vec3.ZERO);return;}
+                if(displacement.lengthSqr()<=1.0e-8) {super.move(type,displacement);return;}
+                for(int i=1;i<=steps;i++) {
+                    Vec3 at=position().add(displacement.scale(i/(double)steps));
+                    if(!l.hasChunkAt(BlockPos.containing(at)) || !l.getWorldBorder().isWithinBounds(BlockPos.containing(at))
+                            || !d.permitsStalkerPosition(l,at.x,at.z)) {
+                        getNavigation().stop();setDeltaMovement(Vec3.ZERO);return;
+                    }
+                }
+            }
+        }
+        super.move(type,displacement);
+    }
     /** One queued displacement, executed by the normal entity movement collision solver. */
     @Override public void travel(Vec3 input) {
         if(level() instanceof ServerLevel l && traversalDestination!=null) {
@@ -90,17 +110,12 @@ public final class StalkerEntity extends PathfinderMob {
     @Override public void tick() {
         if (level() instanceof ServerLevel serverLevel) {
             var director = Leshy.director(serverLevel.getServer());
-            if (director == null || !director.canTickStalker(this)) { discard(); return; }
-            // Stop before crossing a forbidden boundary, including knockback from other entities.
-            var next = position().add(getDeltaMovement());
-            if (!serverLevel.hasChunkAt(BlockPos.containing(next)) || !director.permitsStalkerPosition(serverLevel, next.x, next.z)) {
-                discard(); return;
-            }
+            if (director == null || !director.canTraverseStalker(this)) { discard(); return; }
         }
         super.tick();
         if (level() instanceof ServerLevel serverLevel) {
             var director = Leshy.director(serverLevel.getServer());
-            if (director == null || !director.canTickStalker(this)) discard();
+            if (director == null || !director.canTraverseStalker(this)) discard();
         }
     }
 }
