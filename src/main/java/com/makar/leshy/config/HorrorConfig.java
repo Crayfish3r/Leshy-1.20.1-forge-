@@ -30,6 +30,9 @@ public final class HorrorConfig {
     public static final ForgeConfigSpec.BooleanValue ADVANCED_COMBAT, JUMP_ENABLED, CLIMB_ENABLED;
     public static final ForgeConfigSpec.DoubleValue BURST_FACTOR, MELEE_SUPPRESSION;
     public static final ForgeConfigSpec.IntValue BURST_TICKS, BURST_COOLDOWN, RETALIATION_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue DOORS_ENABLED, RESPECT_GRIEFING, MANTLE_ENABLED, WALL_ENABLED, SWIM_ENABLED;
+    public static final ForgeConfigSpec.IntValue MANTLE_HEIGHT, WALL_HEIGHT, GAP_RANGE, DROP_HEIGHT, TRAVERSAL_COOLDOWN;
+    public static final ForgeConfigSpec.DoubleValue SWIM_SPEED;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("general");
@@ -119,6 +122,18 @@ public final class HorrorConfig {
         BURST_COOLDOWN=b.defineInRange("burstCooldownTicks",100,40,300);
         RETALIATION_SECONDS=b.defineInRange("retaliationSeconds",16,5,45);
         MELEE_SUPPRESSION=b.defineInRange("nonGunSuppressionMultiplier",.08,0.0,1.0);
+        b.pop(); b.push("traversal");
+        DOORS_ENABLED=b.define("openWoodenDoors",true);
+        RESPECT_GRIEFING=b.comment("Respect Forge mob-griefing event and gamerule for door opening.").define("respectMobGriefing",true);
+        MANTLE_ENABLED=b.define("mantleObstacles",true);
+        MANTLE_HEIGHT=b.defineInRange("mantleHeight",3,1,3);
+        WALL_ENABLED=b.define("climbWalls",true);
+        WALL_HEIGHT=b.defineInRange("wallHeight",6,3,8);
+        SWIM_ENABLED=b.define("swim",true);
+        SWIM_SPEED=b.defineInRange("swimBlocksPerTick",.29,.10,.40);
+        GAP_RANGE=b.defineInRange("maxJumpDistance",5,2,5);
+        DROP_HEIGHT=b.defineInRange("maxControlledDrop",4,1,4);
+        TRAVERSAL_COOLDOWN=b.defineInRange("jumpCooldownTicks",25,10,100);
         b.pop(); b.push("resistance");
         RESISTANCE_ENABLED=b.define("enabled",true);
         LIGHT_RATE=b.defineInRange("lightPressurePerSecond",14.0,0.0,60.0);

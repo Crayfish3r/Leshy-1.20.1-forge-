@@ -134,3 +134,7 @@ STALK не переходит к нападению: после FOLLOWING нач
 ## 0.5.5 — Against the Dark
 
 See `AGAINST-THE-DARK-0.5.5.md` for combat, traversal, OP commands and verification. Protocol 5; update all clients.
+
+## 0.5.5.1 — Unstoppable
+
+See [UNSTOPPABLE-0.5.5.1.md](UNSTOPPABLE-0.5.5.1.md): local traversal, 2–3-block mantles, bounded wall climbs, fences, doors, water, controlled jumps/drops, OP diagnostics and in-game acceptance checklist. Requires matching 0.5.5.1 client/server (protocol 6). Full Forge build and gameplay not yet verified.

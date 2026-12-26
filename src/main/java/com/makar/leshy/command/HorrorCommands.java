@@ -36,12 +36,16 @@ public final class HorrorCommands {
         combat.then(attack);
         combat.then(Commands.literal("burst").executes(c->with(c.getSource(),d->d.debugMovement(false))));
         combat.then(Commands.literal("jump").executes(c->with(c.getSource(),d->d.debugMovement(true))));
+        var traversal=Commands.literal("traversal").executes(c->with(c.getSource(),HorrorDirector::traversalStatus));
+        for(String action:new String[]{"mantle","wall","jump","drop","door","swim"})
+            traversal.then(Commands.literal(action).executes(c->with(c.getSource(),d->d.debugTraversal(action))));
         dispatcher.register(Commands.literal("leshy").requires(s -> s.hasPermission(2))
                 .executes(c -> with(c.getSource(), HorrorDirector::status))
                 .then(cues)
                 .then(profile)
                 .then(ai)
                 .then(combat)
+                .then(traversal)
                 .then(Commands.literal("paranormal").executes(c->with(c.getSource(),HorrorDirector::paranormalStatus)))
                 .then(Commands.literal("predator").executes(c->with(c.getSource(),HorrorDirector::predatorStatus))
                     .then(Commands.literal("memory").executes(c->with(c.getSource(),HorrorDirector::predatorStatus)))

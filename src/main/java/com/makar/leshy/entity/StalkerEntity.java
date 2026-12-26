@@ -4,6 +4,10 @@ import com.makar.leshy.Leshy;
 import com.makar.leshy.ai.CombatPolicy;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.phys.Vec3;
+import com.makar.leshy.config.HorrorConfig;
+import net.minecraftforge.event.ForgeEventFactory;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -33,7 +37,7 @@ public final class StalkerEntity extends PathfinderMob {
         int elapsed=(((int)level().getGameTime()&CLOCK_MASK)-(entityData.get(VISUAL_PHASE)>>>3))&CLOCK_MASK;
         return elapsed> CLOCK_MASK/2?0:Math.min(elapsed,1200);
     }
-    // Low 3 bits are attack+1; bits 3..4 encode motion (0 ground, 1 burst, 2 jump, 3 climb).
+    // Low 3 bits are attack+1; bits 3..5 encode motion (0 ground, 1 burst, 2 jump, 3 climb, 4 swim).
     void syncCombat(CombatPolicy.Attack attack,int motion) {
         if(!level().isClientSide) entityData.set(COMBAT_VISUAL,(attack==null?0:attack.ordinal()+1)|(motion<<3));
     }
@@ -41,13 +45,36 @@ public final class StalkerEntity extends PathfinderMob {
         int id=(entityData.get(COMBAT_VISUAL)&7)-1;
         return id>=0 && id<CombatPolicy.Attack.values().length?CombatPolicy.Attack.values()[id]:null;
     }
-    public int visualMotion() {return (entityData.get(COMBAT_VISUAL)>>>3)&3;}
+    public int visualMotion() {return (entityData.get(COMBAT_VISUAL)>>>3)&7;}
+    private Vec3 traversalDestination;
+    private boolean traversalWater;
+    void queueTraversal(Vec3 point,boolean water) {traversalDestination=point;traversalWater=water;}
+    boolean hasQueuedTraversal() {return traversalDestination!=null;}
+    void clearTraversal() {traversalDestination=null;}
+    void configureTraversalNavigation() {
+        boolean doors=HorrorConfig.DOORS_ENABLED.get() && (!HorrorConfig.RESPECT_GRIEFING.get() || ForgeEventFactory.getMobGriefingEvent(level(),this));
+        getNavigation().getNodeEvaluator().setCanPassDoors(true);
+        getNavigation().getNodeEvaluator().setCanOpenDoors(doors);
+        getNavigation().setCanFloat(HorrorConfig.SWIM_ENABLED.get());
+    }
+    @Override public boolean canBreatheUnderwater() {return level().isClientSide || HorrorConfig.SWIM_ENABLED.get() || super.canBreatheUnderwater();}
+    /** One queued displacement, executed by the normal entity movement collision solver. */
+    @Override public void travel(Vec3 input) {
+        if(level() instanceof ServerLevel l && traversalDestination!=null) {
+            Vec3 dest=traversalDestination;traversalDestination=null;
+            var d=Leshy.director(l.getServer());
+            if(d!=null && d.canTraverseStalker(this) && PursuitTraversal.segmentSafe(d,this,l,position(),dest,traversalWater)) {
+                fallDistance=0;move(MoverType.SELF,dest.subtract(position()));setDeltaMovement(Vec3.ZERO);fallDistance=0;return;
+            }
+        }
+        super.travel(input);
+    }
     public StalkerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
         setPersistenceRequired();
         setMaxUpStep(1.0F);
         xpReward = 0;
-        // Ground navigation; no door breaking or autonomous combat goals.
+        // Ground navigation with optional door passage; no door breaking or autonomous combat goals.
     }
     public static AttributeSupplier.Builder attributes() {
         return createMobAttributes().add(Attributes.MAX_HEALTH, 48.0)

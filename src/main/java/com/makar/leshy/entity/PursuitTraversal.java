@@ -1,93 +1,218 @@
 package com.makar.leshy.entity;
 
+import com.makar.leshy.ai.TraversalGeometry;
 import com.makar.leshy.config.HorrorConfig;
 import com.makar.leshy.director.HorrorDirector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.ForgeEventFactory;
+import java.util.List;
 
-/** Bounded physical traversal; no teleport, block edits, noPhysics or chunk tickets. */
+/** Local, bounded traversal. Only wooden door state may change; all movement uses collision-aware Entity.move. */
 final class PursuitTraversal {
     private final HorrorDirector director;
     private final StalkerEntity mob;
     private final ServerLevel level;
-    private Vec3 landing;
-    private long until, nextJump;
-    private boolean climbed;
-    private int jumps, climbs;
-    PursuitTraversal(HorrorDirector d,StalkerEntity m,ServerLevel l) {director=d;mob=m;level=l;}
-    private boolean loaded(BlockPos p) {return level.hasChunksAt(p.offset(-1,-1,-1),p.offset(1,3,1));}
-    private boolean safe(Vec3 p) {
+    private List<TraversalGeometry.Point> route=List.of();
+    private int index, mode;
+    private long nextJump,nextDoor,until;
+    private Vec3 expected;
+    private boolean routeWater;
+    private Direction wall;
+    private int jumps,climbs,doors,swims,aborts;
+    PursuitTraversal(HorrorDirector d,StalkerEntity m,ServerLevel l){director=d;mob=m;level=l;}
+    private static TraversalGeometry.Point pt(Vec3 p){return new TraversalGeometry.Point(p.x,p.y,p.z);}
+    private static Vec3 vec(TraversalGeometry.Point p){return new Vec3(p.x(),p.y(),p.z());}
+    private boolean loaded(BlockPos p){return level.hasChunksAt(p.offset(-1,-1,-1),p.offset(1,3,1));}
+    static boolean safeAt(HorrorDirector d,StalkerEntity m,ServerLevel l,Vec3 p,boolean water){
         BlockPos at=BlockPos.containing(p);
-        if(!loaded(at) || at.getY()<=level.getMinBuildHeight() || at.getY()+3>=level.getMaxBuildHeight()) return false;
-        if(!director.permitsStalkerPosition(level,p.x,p.z)) return false;
-        AABB box=mob.getDimensions(mob.getPose()).makeBoundingBox(p).deflate(.015);
-        return level.getWorldBorder().isWithinBounds(box) && level.noCollision(mob,box) && !level.containsAnyLiquid(box);
+        if(at.getY()<=l.getMinBuildHeight() || at.getY()+3>=l.getMaxBuildHeight() || !l.hasChunksAt(at.offset(-1,-1,-1),at.offset(1,3,1)))return false;
+        AABB box=m.getDimensions(m.getPose()).makeBoundingBox(p).deflate(.005);
+        if(!l.getWorldBorder().isWithinBounds(box) || !d.permitsStalkerPosition(l,p.x,p.z) || !l.noCollision(m,box))return false;
+        if(!water)return !l.containsAnyLiquid(box);
+        for(BlockPos b:BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),BlockPos.containing(box.maxX,box.maxY,box.maxZ))) {
+            var fluid=l.getFluidState(b);if(!fluid.isEmpty()&&!fluid.is(FluidTags.WATER))return false;
+        }
+        return true;
     }
-    private boolean ground(Vec3 p) {
-        BlockPos b=BlockPos.containing(p);
-        return safe(p)&&level.getBlockState(b.below()).isFaceSturdy(level,b.below(),Direction.UP);
+    static boolean segmentSafe(HorrorDirector d,StalkerEntity m,ServerLevel l,Vec3 a,Vec3 b,boolean water){
+        int steps=Math.max(1,(int)Math.ceil(a.distanceTo(b)/.12));
+        if(steps>10)return false;
+        for(int i=1;i<=steps;i++)if(!safeAt(d,m,l,a.lerp(b,i/(double)steps),water))return false;
+        return true;
     }
-    void cancel() {
-        if(landing!=null || climbed) {Vec3 v=mob.getDeltaMovement();mob.setDeltaMovement(0,v.y,0);}
-        landing=null;climbed=false;
+    private boolean safe(Vec3 p,boolean water){return safeAt(director,mob,level,p,water);}
+    private boolean ground(Vec3 p){BlockPos b=BlockPos.containing(p);return safe(p,false)&&level.getBlockState(b.below()).isFaceSturdy(level,b.below(),Direction.UP);}
+    private boolean touchingWall(Vec3 p,Direction dir){
+        if(!loaded(BlockPos.containing(p)))return false;
+        AABB box=mob.getDimensions(mob.getPose()).makeBoundingBox(p).deflate(.02).move(dir.getStepX()*.40,0,dir.getStepZ()*.40);
+        return level.getBlockCollisions(mob,box).iterator().hasNext();
     }
-    int motion() {return landing!=null?2:climbed?3:0;}
-    String status(){return "jump="+jumps+" climbTicks="+climbs+" traversal="+(landing!=null?"jump":climbed?"climb":"ground");}
-    /** A ladder is a real climbable block, not a free vertical flight. */
-    boolean climb(Vec3 known) {
-        if(!HorrorConfig.CLIMB_ENABLED.get() || known.y<mob.getY()+.25) {climbed=false;return false;}
-        BlockPos b=mob.blockPosition();
-        if(!loaded(b) || !mob.onClimbable() || !level.getBlockState(b).is(BlockTags.CLIMBABLE)) {climbed=false;return false;}
-        Vec3 p=mob.position(); double dx=b.getX()+.5-p.x,dz=b.getZ()+.5-p.z;
-        Vec3 step=new Vec3(Math.max(-.1,Math.min(.1,dx)),.23,Math.max(-.1,Math.min(.1,dz)));
-        if(!safe(p.add(step))) {climbed=false;return false;}
-        mob.getNavigation().stop();mob.setDeltaMovement(step);climbed=true;climbs++;return true;
+    void cancel(){route=List.of();index=0;mode=0;expected=null;wall=null;mob.clearTraversal();}
+    boolean active(){return !route.isEmpty();}
+    int motion(){return mode;}
+    String status(){return "jump="+jumps+" climb="+climbs+" doors="+doors+" swimTicks="+swims+" aborts="+aborts+" traversal="+switch(mode){case 2->"jump";case 3->"climb";case 4->"swim";default->"ground";};}
+    private boolean queue(Vec3 p,boolean water){
+        if(!segmentSafe(director,mob,level,mob.position(),p,water))return false;
+        mob.getNavigation().stop();mob.queueTraversal(p,water);return true;
     }
-    BlockPos ladderNear(Vec3 known) {
-        if(!HorrorConfig.CLIMB_ENABLED.get() || known.y<mob.getY()+1.5) return null;
-        BlockPos base=mob.blockPosition(); BlockPos best=null;double score=Double.MAX_VALUE;
-        for(int x=-4;x<=4;x++) for(int z=-4;z<=4;z++) {
+    private boolean start(List<TraversalGeometry.Point> path,int visual,long now,Direction support,boolean water){
+        Vec3 last=mob.position();
+        for(var point:path){Vec3 p=vec(point);if(!segmentSafe(director,mob,level,last,p,water))return false;last=p;}
+        if(path.isEmpty()||!ground(last))return false;
+        route=path;index=0;mode=visual;wall=support;routeWater=water;until=now+path.size()+5;expected=null;
+        if(!tickJump(now)){cancel();return false;}
+        if(visual==2)jumps++;else climbs++;
+        return true;
+    }
+    /** Revalidate every physical step, including changed blocks and sanctuary boundaries. */
+    boolean tickJump(long now){
+        if(!active())return false;
+        if(mob.hasQueuedTraversal())return true;
+        if(now>until || expected!=null && mob.position().distanceToSqr(expected)>.04){aborts++;cancel();return false;}
+        if(index>=route.size()){cancel();return false;}
+        Vec3 next=vec(route.get(index));
+        // While ascending a tall wall, require a real adjacent collision surface; the final lip is allowed.
+        if(wall!=null && next.y>mob.getY()+.05 && next.y<vec(route.get(route.size()-1)).y-.15 && !touchingWall(mob.position(),wall)){aborts++;cancel();return false;}
+        if(!queue(next,routeWater)){aborts++;cancel();return false;}
+        expected=next;index++;return true;
+    }
+    /** Ladder climbing plus local water steering. No flight in air. */
+    boolean climb(Vec3 known){
+        if(active())return false;
+        mode=0;
+        BlockPos b=mob.blockPosition();Vec3 p=mob.position();
+        if(HorrorConfig.CLIMB_ENABLED.get() && known.y>p.y+.25 && loaded(b) && mob.onClimbable() && level.getBlockState(b).is(BlockTags.CLIMBABLE)) {
+            Vec3 step=new Vec3(Math.max(-.09,Math.min(.09,b.getX()+.5-p.x)),.23,Math.max(-.09,Math.min(.09,b.getZ()+.5-p.z)));
+            if(queue(p.add(step),false)){mode=3;climbs++;return true;}
+        }
+        if(!HorrorConfig.SWIM_ENABLED.get())return false;
+        if(!mob.isInWater()) {
+            // Deliberate shore entry only when the remembered destination is actually in water.
+            BlockPos dest=BlockPos.containing(known);
+            if(!mob.onGround() || p.distanceToSqr(known)>16 || !loaded(dest) || !level.getFluidState(dest).is(FluidTags.WATER))return false;
+            Vec3 toward=new Vec3(known.x-p.x,0,known.z-p.z).normalize().scale(.24);
+            Vec3 next=p.add(toward);
+            BlockPos at=BlockPos.containing(next);
+            if(loaded(at) && (level.getFluidState(at).is(FluidTags.WATER)||level.getFluidState(at.below()).is(FluidTags.WATER)) && queue(next,true)){mode=4;swims++;return true;}
+            return false;
+        }
+        Vec3 delta=known.subtract(p);double dy=Math.max(-.20,Math.min(.20,delta.y));
+        Vec3 horizontal=new Vec3(delta.x,0,delta.z);double distance=horizontal.length();
+        if(distance>.03) horizontal=horizontal.normalize().scale(Math.min(HorrorConfig.SWIM_SPEED.get(),distance));else horizontal=Vec3.ZERO;
+        // Prefer the remembered point; try two lateral escape directions and ascent if blocked.
+        for(double angle:new double[]{0,.65,-.65,1.3,-1.3}) {
+            Vec3 next=p.add(horizontal.yRot((float)angle)).add(0,dy,0);
+            if(next.distanceToSqr(p)>.0001 && loaded(BlockPos.containing(next)) && (level.getFluidState(BlockPos.containing(next)).is(FluidTags.WATER)||ground(next)) && queue(next,true)){mode=4;swims++;return true;}
+        }
+        Vec3 up=p.add(0,.18,0);
+        if(delta.y>0 && loaded(BlockPos.containing(up)) && level.getFluidState(BlockPos.containing(up)).is(FluidTags.WATER)&&queue(up,true)){mode=4;swims++;return true;}
+        return false;
+    }
+    boolean holdWater(){return HorrorConfig.SWIM_ENABLED.get()&&mob.isInWater()&&queue(mob.position(),true);}
+    BlockPos ladderNear(Vec3 known){
+        if(!HorrorConfig.CLIMB_ENABLED.get()||known.y<mob.getY()+1.5)return null;
+        BlockPos base=mob.blockPosition(),best=null;double score=Double.MAX_VALUE;
+        for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++){
             BlockPos p=base.offset(x,0,z);
-            if(!loaded(p)||!level.getBlockState(p).is(BlockTags.CLIMBABLE)||!level.getBlockState(p.above()).is(BlockTags.CLIMBABLE)||!safe(Vec3.atBottomCenterOf(p))) continue;
-            double s=Vec3.atBottomCenterOf(p).distanceToSqr(known)+.5*base.distSqr(p);
-            if(s<score){score=s;best=p;}
+            if(!loaded(p)||!level.getBlockState(p).is(BlockTags.CLIMBABLE)||!level.getBlockState(p.above()).is(BlockTags.CLIMBABLE)||!safe(Vec3.atBottomCenterOf(p),false))continue;
+            double s=Vec3.atBottomCenterOf(p).distanceToSqr(known)+.5*base.distSqr(p);if(s<score){score=s;best=p;}
         }
         return best;
     }
-    /** Short jump only after validating landing and an elevated collision-free corridor. */
-    boolean jump(Vec3 known,long now) {return jump(known,now,false);}
-    boolean jump(Vec3 known,long now,boolean manual) {
-        if(!HorrorConfig.JUMP_ENABLED.get() || (!manual && now<nextJump) || !mob.onGround() || landing!=null) return false;
-        nextJump=now+35;
-        Vec3 p=mob.position(), diff=known.subtract(p);
-        Vec3 dir=new Vec3(diff.x,0,diff.z).normalize();if(dir.lengthSqr()<.5)return false;
-        for(double dist:new double[]{3,2}) for(int dy:new int[]{1,0,-1}) {
-            BlockPos b=BlockPos.containing(p.add(dir.scale(dist))).offset(0,dy,0);
-            Vec3 end=Vec3.atBottomCenterOf(b);
-            if(!ground(end) || end.distanceToSqr(known)+1>=p.distanceToSqr(known)) continue;
-            Vec3 delta=end.subtract(p);boolean valid=true;
-            for(int i=1;i<=12;i++) {
-                double t=i/12.0;
-                if(!safe(p.add(delta.scale(t)).add(0,1.6*4*t*(1-t),0))) {valid=false;break;}
-            }
-            if(!valid)continue;
-            landing=end;until=now+22;jumps++;mob.getNavigation().stop();
-            Vec3 horizontal=new Vec3(delta.x,0,delta.z).normalize().scale(.33);
-            mob.setDeltaMovement(horizontal.x,.54,horizontal.z);return true;
+    /** Open only a wooden door in the next path cells, within reach, outside protected zones. */
+    boolean openDoor(Vec3 known,long now){return openDoor(known,now,false);}
+    boolean openDoor(Vec3 known,long now,boolean manual){
+        if(!HorrorConfig.DOORS_ENABLED.get()||!manual&&now<nextDoor)return false;
+        nextDoor=now+5;
+        if(HorrorConfig.RESPECT_GRIEFING.get()&&!ForgeEventFactory.getMobGriefingEvent(level,mob))return false;
+        var path=mob.getNavigation().getPath();
+        java.util.LinkedHashSet<BlockPos> candidates=new java.util.LinkedHashSet<>();
+        if(path!=null&&!path.isDone())for(int i=path.getNextNodeIndex();i<Math.min(path.getNodeCount(),path.getNextNodeIndex()+3);i++){
+            var n=path.getNode(i);candidates.add(new BlockPos(n.x,n.y,n.z));
+        }
+        Vec3 dir=new Vec3(known.x-mob.getX(),0,known.z-mob.getZ()).normalize();
+        for(double distance:new double[]{.6,1.2,1.7})candidates.add(BlockPos.containing(mob.position().add(dir.scale(distance))));
+        for(BlockPos at:candidates)for(int dy:new int[]{0,1,-1}){
+            BlockPos p=at.offset(0,dy,0);
+            if(!loaded(p)||Vec3.atCenterOf(p).distanceToSqr(mob.position().add(0,.8,0))>3.24||!director.permitsStalkerPosition(level,p.getX()+.5,p.getZ()+.5))continue;
+            var state=level.getBlockState(p);
+            if(!(state.getBlock() instanceof DoorBlock door)||!state.is(BlockTags.WOODEN_DOORS)||state.getValue(DoorBlock.OPEN))continue;
+            BlockPos other=state.getValue(DoorBlock.HALF)==DoubleBlockHalf.LOWER?p.above():p.below();
+            if(!loaded(other)||level.getBlockState(other).getBlock()!=door||!level.getWorldBorder().isWithinBounds(p))continue;
+            var ray=level.clip(new ClipContext(mob.getEyePosition(),Vec3.atCenterOf(p),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mob));
+            if(ray.getType()!=HitResult.Type.MISS && !ray.getBlockPos().equals(p) && !ray.getBlockPos().equals(other))continue;
+            door.setOpen(mob,level,state,p,true);doors++;return true;
         }
         return false;
     }
-    boolean tickJump(long now) {
-        if(landing==null)return false;
-        if(now>=until || mob.onGround()) {cancel();return false;}
-        Vec3 p=mob.position(),v=mob.getDeltaMovement(),diff=landing.subtract(p);
-        double d=Math.sqrt(diff.x*diff.x+diff.z*diff.z);
-        Vec3 horiz=d<.15?Vec3.ZERO:new Vec3(diff.x,0,diff.z).normalize().scale(Math.min(.35,d));
-        if(!safe(p.add(horiz.x,Math.max(0,v.y),horiz.z))) {cancel();return false;}
-        mob.getNavigation().stop();mob.setDeltaMovement(horiz.x,v.y,horiz.z);return true;
+    boolean jump(Vec3 known,long now){return jump(known,now,false);}
+    boolean jump(Vec3 known,long now,boolean manual){return tryMove(known,now,manual,"auto");}
+    boolean tryMove(Vec3 known,long now,boolean manual,String type){
+        if((!manual&&now<nextJump)||active()||(!mob.onGround()&&!mob.isInWater()))return false;
+        nextJump=now+HorrorConfig.TRAVERSAL_COOLDOWN.get();
+        Vec3 p=mob.position(), diff=known.subtract(p),dir=new Vec3(diff.x,0,diff.z).normalize();
+        if(dir.lengthSqr()<.5)dir=new Vec3(mob.getLookAngle().x,0,mob.getLookAngle().z).normalize();
+        if(dir.lengthSqr()<.5)return false;
+        boolean water=mob.isInWater();
+        int checks=0;
+        // First try a local mantle from a real wall/fence or shore. Taller climbs require continuous support.
+        if((type.equals("auto")||type.equals("mantle")||type.equals("wall"))&&HorrorConfig.MANTLE_ENABLED.get()) {
+            for(Direction face:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
+                if(dir.x*face.getStepX()+dir.z*face.getStepZ()<-.1||!touchingWall(p,face))continue;
+                int max=HorrorConfig.WALL_ENABLED.get()?HorrorConfig.WALL_HEIGHT.get():HorrorConfig.MANTLE_HEIGHT.get();
+                for(int dy=1;dy<=max;dy++){
+                    if(type.equals("mantle")&&dy>HorrorConfig.MANTLE_HEIGHT.get()||type.equals("wall")&&dy<=HorrorConfig.MANTLE_HEIGHT.get())continue;
+                    if(dy>HorrorConfig.MANTLE_HEIGHT.get() && (known.y<p.y+dy-1||water))continue;
+                    boolean support=true;
+                    for(double h=.35;h<dy-.25;h+=.4)if(!touchingWall(p.add(0,h,0),face)){support=false;break;}
+                    if(!support)continue;
+                    for(double reach:new double[]{1.1,1.8}){
+                        Vec3 end=Vec3.atBottomCenterOf(BlockPos.containing(p.add(face.getStepX()*reach,dy+.01,face.getStepZ()*reach)));
+                        if(!ground(end)||!better(p,end,known,manual))continue;
+                        if(++checks>14)return false;
+                        if(start(TraversalGeometry.mantle(pt(p),pt(end),.24,.26),3,now,face,water))return true;
+                    }
+                }
+            }
+        }
+        if(!HorrorConfig.JUMP_ENABLED.get()||type.equals("wall")||type.equals("mantle"))return false;
+        // Fences have 1.5-block collision height. From point-blank range a normal arc
+        // hits their side, so explicitly rise before crossing and land on the other side.
+        if(!type.equals("drop") && !water)for(Direction face:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}) {
+            if(dir.x*face.getStepX()+dir.z*face.getStepZ()<.25 || !touchingWall(p,face))continue;
+            BlockPos fence=BlockPos.containing(p.add(face.getStepX()*.8,0,face.getStepZ()*.8));
+            if(!loaded(fence))continue;
+            var block=level.getBlockState(fence);
+            if(!block.is(BlockTags.FENCES) && !block.is(BlockTags.WALLS) && !(block.getBlock() instanceof FenceGateBlock))continue;
+            for(int dist=2;dist<=3;dist++) {
+                Vec3 end=Vec3.atBottomCenterOf(BlockPos.containing(p.add(face.getStepX()*dist,0,face.getStepZ()*dist)));
+                if(!ground(end)||!better(p,end,known,manual))continue;
+                if(++checks>14)return false;
+                if(start(TraversalGeometry.vault(pt(p),pt(end),p.y+1.85,.29,.32),2,now,null,false))return true;
+            }
+        }
+        // Jump into full-size openings, over gaps or down to a verified floor.
+        int max=HorrorConfig.GAP_RANGE.get();
+        for(int dist=2;dist<=max;dist++)for(int dy:new int[]{0,1,2,-1,-2,-3,-4}){
+            if(dy>HorrorConfig.MANTLE_HEIGHT.get()||-dy>HorrorConfig.DROP_HEIGHT.get())continue;
+            if(type.equals("drop")&&dy>=0)continue;
+            if(water&&(dy<0||dist>2))continue;
+            Vec3 end=Vec3.atBottomCenterOf(BlockPos.containing(p.add(dir.scale(dist)).add(0,dy+.01,0)));
+            if(!ground(end)||!better(p,end,known,manual)||p.distanceTo(end)>max+2)continue;
+            for(double apex:new double[]{1.1,1.8,2.5}){if(++checks>14)return false;if(start(TraversalGeometry.arc(pt(p),pt(end),apex,.39),2,now,null,water))return true;}
+        }
+        return false;
     }
+    private boolean better(Vec3 start,Vec3 end,Vec3 known,boolean manual){return manual||end.distanceToSqr(known)+.4<start.distanceToSqr(known);}
 }

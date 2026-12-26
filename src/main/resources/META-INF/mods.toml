@@ -3,8 +3,8 @@ loaderVersion="[47,48)"
 license="All Rights Reserved"
 [[mods]]
 modId="leshy"
-version="0.5.5"
-displayName="LESHY — Against the Dark"
+version="0.5.5.1"
+displayName="LESHY — Unstoppable"
 authors="makar"
 description="Server-authoritative night horror, stalking, resistance and personal psychological effects in Lesetsk."
 [[dependencies.leshy]]

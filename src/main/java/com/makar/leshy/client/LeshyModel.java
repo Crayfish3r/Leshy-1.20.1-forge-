@@ -88,6 +88,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
             }
         }
         if(motion==2) {legL.xRot=-.65F;legR.xRot=-.35F;shinL.xRot=.75F;shinR.xRot=.95F;torso.xRot+=.22F;}
+        else if(motion==4) {float cycle=Mth.sin(age*.55F);torso.xRot=.88F;head.xRot=-.65F;armL.xRot=-1.05F+cycle*.85F;armR.xRot=-1.05F-cycle*.85F;legL.xRot=cycle*.45F;legR.xRot=-cycle*.45F;shinL.xRot=.4F;shinR.xRot=.4F;}
         else if(motion==3) {float cycle=Mth.sin(age*.48F);armL.xRot=-1.85F+cycle*.5F;armR.xRot=-1.85F-cycle*.5F;legL.xRot=cycle*.55F;legR.xRot=-cycle*.55F;torso.xRot=.20F;}
     }
     @Override public void renderToBuffer(PoseStack pose,VertexConsumer out,int light,int overlay,float r,float g,float b,float a) {

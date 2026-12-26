@@ -103,7 +103,7 @@ public final class HorrorDirector {
         return Math.max(100L, Math.round((min + random.nextInt(max - min + 1)) * 20.0 * scale));
     }
     private boolean validPlayer(ServerPlayer p, ServerLevel level) {
-        return p.serverLevel() == level && p.isAlive() && !p.isRemoved() && !p.isSpectator()
+        return p != null && p.serverLevel() == level && p.isAlive() && !p.isRemoved() && !p.isSpectator()
                 && !p.isCreative() && !(p instanceof FakePlayer);
     }
     private void sample(ServerLevel level) {
@@ -203,6 +203,11 @@ public final class HorrorDirector {
         return ownsStalker(mob) && liveNight() && mob.level() == nightLevel
                 && permitsStalkerPosition(nightLevel, mob.getX(), mob.getZ());
     }
+    public boolean canTraverseStalker(StalkerEntity mob) {
+        return canTickStalker(mob) && validEncounterTarget(server.getPlayerList().getPlayer(encounter.targetId()));
+    }
+    public String traversalStatus() {return encounter==null?"No active encounter":encounter.traversalStatus();}
+    public String debugTraversal(String action) {return encounter==null?"Rejected: no active encounter":encounter.debugTraversal(action,tick);}
     public boolean validHorrorTarget(ServerPlayer target) {
         return target!=null && !paused && HorrorConfig.ENABLED.get() && nightLevel!=null
                 && validPlayer(target,nightLevel) && bridge.supports(nightLevel)
