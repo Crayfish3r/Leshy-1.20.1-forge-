@@ -22,6 +22,7 @@ import java.util.*;
 public final class HorrorDirector {
     private final MinecraftServer server;
     private final com.makar.leshy.horror.PsychologicalHorror psychology;
+    private final NightmareDirector nightmare;
     private final UtopiaBridge bridge = new UtopiaBridge();
     private final com.makar.leshy.compat.FlashierBridge flashier = new com.makar.leshy.compat.FlashierBridge();
     private final Random random = new Random();
@@ -45,6 +46,7 @@ public final class HorrorDirector {
     public HorrorDirector(MinecraftServer server) {
         this.server = server;
         this.psychology = new com.makar.leshy.horror.PsychologicalHorror(server,this);
+        this.nightmare = new NightmareDirector(this,server,psychology,random);
         Leshy.LOG.info("Psychological Horror started, mode={}", bridge.mode());
     }
     public void tick() {
@@ -84,11 +86,13 @@ public final class HorrorDirector {
             }
         }
         psychology.tick(tick,encounter);
+        if(tick%5==0) nightmare.tick(tick,encounter,automatic);
         if (tick % 20 != 0) return;
         sample(level);
     }
     private void endNight() {
         stopEncounter("night closed");
+        nightmare.end(tick);
         psychology.end();
         nextEncounterAt = 0;
         if (nightLevel != null) Leshy.LOG.info("Night {} closed: {} plans, {} hunt plans", nightId, plans, hunts);
@@ -139,7 +143,11 @@ public final class HorrorDirector {
             }
             int light = level.getBrightness(LightLayer.BLOCK, BlockPos.containing(p.getX(), p.getEyeY(), p.getZ()));
             double dark = Math.max(0, 1 - light / (double) HorrorConfig.DARK_LIGHT.get());
-            participant.state().sample(dark, nearby, p.isSprinting(), participant.access().risk(), phase, mood);
+            PlayerState state=participant.state();
+            state.sample(dark, nearby, p.isSprinting(), participant.access().risk(), phase, mood);
+            boolean engaged=nightmare.owns(p.getUUID()) || (encounter!=null && encounter.targets(p.getUUID()));
+            state.tension=NightmarePolicy.tension(state.tension,state.pressure,engaged);
+            state.fatigue=NightmarePolicy.fatigue(state.fatigue,engaged);
         }
         if (automatic && tick >= nextPlanAt && plans < HorrorConfig.MAX_EVENTS.get()) {
             nextPlanAt = tick + interval();
@@ -147,19 +155,22 @@ public final class HorrorDirector {
         }
     }
     private void select(ServerLevel level, List<Participant> eligible) {
+        boolean stories=HorrorConfig.NIGHTMARE_ENABLED.get() && HorrorConfig.PSYCHOLOGICAL_ENABLED.get();
+        if(stories && !nightmare.room()) return;
         double total = 0;
         var candidates = new ArrayList<Participant>();
         for (Participant p : eligible) {
             var s = p.state();
-            if (tick < s.graceUntil || tick < s.cooldownUntil) continue;
+            if (tick < s.graceUntil || tick < s.cooldownUntil || nightmare.owns(p.player().getUUID())) continue;
+            if(stories && !nightmare.selectable(p.player(),tick,encounter)) continue;
             candidates.add(p);
-            total += DirectorPolicy.weight(s.pressure, s.personalPlans);
+            total += selectionWeight(s,stories);
         }
         if (candidates.isEmpty()) return;
         double roll = random.nextDouble() * total;
         Participant selected = candidates.get(candidates.size() - 1);
         for (Participant p : candidates) {
-            roll -= DirectorPolicy.weight(p.state().pressure, p.state().personalPlans);
+            roll -= selectionWeight(p.state(),stories);
             if (roll < 0) { selected = p; break; }
         }
         ServerPlayer target = selected.player();
@@ -167,9 +178,66 @@ public final class HorrorDirector {
         if (NightPhase.at(level.getDayTime()) == NightPhase.DAY || !level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) return;
         PlayerState s = selected.state();
         var kind = DirectorPolicy.choose(random, phase, mood, s.pressure, HorrorConfig.HUNT_THRESHOLD.get(), hunts < HorrorConfig.MAX_HUNTS.get());
+        if(stories) { nightmare.start(target,kind,mood,tick,encounter);return; }
         if (kind != DirectorPolicy.Kind.ATMOSPHERE && !startEncounter(target, kind, false)) kind = DirectorPolicy.Kind.ATMOSPHERE;
         recordPlan(target, s, kind);
     }
+    private static double selectionWeight(PlayerState s,boolean stories) {
+        double base=DirectorPolicy.weight(s.pressure,s.personalPlans);
+        return stories?NightmarePolicy.weight(base,s.tension,s.fatigue):base;
+    }
+    PlayerState storyState(UUID id) {return players.get(id);}
+    void storyLog(String text) {remember(text);if(HorrorConfig.LOG_PLANS.get()) Leshy.LOG.info("[STORY] {}",text);}
+    void storyStarted(ServerPlayer anchor,Collection<UUID> members,NightmarePolicy.Story story) {
+        plans++;
+        for(UUID id:members) {
+            PlayerState s=players.get(id);if(s==null) continue;
+            s.personalPlans++;
+            s.cooldownUntil=Math.max(s.cooldownUntil,tick+HorrorConfig.COOLDOWN_SECONDS.get()*20L);
+        }
+        storyLog("story "+story+" start target="+anchor.getGameProfile().getName()+" group="+members.size());
+    }
+    void storyCueDelivered(UUID id,NightmarePolicy.Act act) {
+        PlayerState s=players.get(id);if(s==null)return;
+        s.storyCues++;
+        s.tension=DirectorPolicy.clamp(s.tension+(act==NightmarePolicy.Act.CLIMAX?16:8));
+        s.fatigue=DirectorPolicy.clamp(s.fatigue+(act==NightmarePolicy.Act.CLIMAX?22:14));
+    }
+    void storyRest(UUID id,long now) {
+        PlayerState s=players.get(id);if(s==null)return;
+        s.cooldownUntil=Math.max(s.cooldownUntil,now+Math.max(HorrorConfig.COOLDOWN_SECONDS.get(),HorrorConfig.NIGHTMARE_REST.get())*20L);
+    }
+    void storyAtmosphere(ServerPlayer target) {
+        if(!validHorrorTarget(target))return;
+        PlayerState s=players.get(target.getUUID());
+        if(s!=null) MinecraftForge.EVENT_BUS.post(new HorrorPlanEvent(target,DirectorPolicy.Kind.ATMOSPHERE,nightId,s.pressure));
+    }
+    UUID storyClimax(ServerPlayer target,DirectorPolicy.Kind kind,boolean debug) {
+        if(kind==DirectorPolicy.Kind.ATMOSPHERE || !validEncounterTarget(target)) return null;
+        PlayerState s=players.get(target.getUUID());
+        if(!debug) {
+            if(s==null || !s.active || tick<s.graceUntil || encounter!=null || tick<nextEncounterAt) return null;
+            if(kind==DirectorPolicy.Kind.HUNT && (hunts>=HorrorConfig.MAX_HUNTS.get() || !huntAllowed()
+                    || mood==DirectorPolicy.Mood.QUIET || s.pressure<HorrorConfig.HUNT_THRESHOLD.get())) return null;
+            if(kind==DirectorPolicy.Kind.STALK && (phase==NightPhase.AWAKENING || s.pressure<30)) return null;
+        }
+        if(!startEncounter(target,kind,debug))return null;
+        UUID spawned=encounter.mob().getUUID();
+        if(!debug) {
+            if(kind==DirectorPolicy.Kind.HUNT) hunts++;
+            storyCueDelivered(target.getUUID(),NightmarePolicy.Act.CLIMAX);
+            MinecraftForge.EVENT_BUS.post(new HorrorPlanEvent(target,kind,nightId,s.pressure));
+        }
+        return spawned;
+    }
+    boolean storyEncounterAlive(UUID id) {return encounter!=null && id.equals(encounter.mob().getUUID());}
+    public String nightmareStatus() {return nightmare.status(tick);}
+    public String debugStory(ServerPlayer p,NightmarePolicy.Story story,boolean group,DirectorPolicy.Kind climax) {
+        if(climax!=DirectorPolicy.Kind.ATMOSPHERE && !NightmarePolicy.physical(story))return "Rejected: this story has no physical climax";
+        return nightmare.debugStart(p,story,group,climax,tick,encounter);
+    }
+    public String debugStoryNext() {return nightmare.next(tick);}
+    public String debugStoryStop() {return nightmare.stop(tick);}
     private void recordPlan(ServerPlayer target, PlayerState s, DirectorPolicy.Kind kind) {
         s.personalPlans++; s.cooldownUntil = tick + HorrorConfig.COOLDOWN_SECONDS.get() * 20L;
         plans++; if (kind == DirectorPolicy.Kind.HUNT) hunts++;
@@ -228,7 +296,8 @@ public final class HorrorDirector {
         if(!validEncounterTarget(target)) return false;
         if(debug) return true;
         PlayerState s=players.get(target.getUUID());
-        return s!=null && s.active && tick>=s.graceUntil && tick>=s.cooldownUntil;
+        boolean sameStory=encounter!=null && nightmare.encounterMember(encounter.mob().getUUID(),target.getUUID());
+        return s!=null && s.active && tick>=s.graceUntil && (sameStory || (!nightmare.owns(target.getUUID()) && tick>=s.cooldownUntil));
     }
     public void targetChanged(UUID previous,ServerPlayer target,boolean debug) {
         ServerPlayer old=server.getPlayerList().getPlayer(previous);
@@ -286,6 +355,7 @@ public final class HorrorDirector {
         if (old.banished()) cooldown=Math.max(cooldown,HorrorConfig.BANISH_COOLDOWN.get());
         nextEncounterAt = Math.max(nextEncounterAt,tick + cooldown*20L);
         remember("encounter ended: " + reason);
+        nightmare.encounterEnded(old.mob().getUUID(),old.banished(),reason,tick);
     }
     public String encounterStatus() {
         return encounter == null ? "No active stalker; global cooldown=" + Math.max(0,(nextEncounterAt-tick+19)/20) + "s" : encounter.status();
@@ -312,6 +382,7 @@ public final class HorrorDirector {
     /** Testing switch: leave the night runtime and manual commands active. */
     public String debugAutomatic(boolean enabled) {
         automatic=enabled;
+        if(!enabled) nightmare.stopAutomatic(tick);
         if(enabled && nightLevel!=null) nextPlanAt=tick+interval();
         return "Automatic plans "+(enabled?"enabled":"disabled (OP commands remain active)");
     }
@@ -320,6 +391,7 @@ public final class HorrorDirector {
         return "Cleared cues for "+target.getGameProfile().getName();
     }
     public void resetPresence(ServerPlayer player) {
+        nightmare.resetPlayer(player.getUUID(),tick);
         psychology.reset(player);
         pendingNoise.remove(player.getUUID());
         if (encounter != null) {
@@ -352,19 +424,19 @@ public final class HorrorDirector {
     }
     public String status() {
         long active = players.values().stream().filter(p -> p.active).count();
-        return String.format(Locale.ROOT, "LESHY 0.5.2 | %s | enabled=%s paused=%s automatic=%s | phase=%s mood=%s night=%s | eligible=%d tracked=%d | plans=%d/%d hunts=%d/%d | next=%ss",
+        return String.format(Locale.ROOT, "LESHY 0.5.6 | %s | enabled=%s paused=%s automatic=%s | phase=%s mood=%s night=%s | eligible=%d tracked=%d | plans=%d/%d hunts=%d/%d | next=%ss",
                 bridge.mode(), HorrorConfig.ENABLED.get(), paused, automatic, phase, nightLevel == null ? "-" : mood, nightLevel == null ? "-" : nightId,
-                active, players.size(), plans, HorrorConfig.MAX_EVENTS.get(), hunts, HorrorConfig.MAX_HUNTS.get(), nightLevel == null ? "-" : Math.max(0, (nextPlanAt - tick + 19) / 20)) + " | " + encounterStatus();
+                active, players.size(), plans, HorrorConfig.MAX_EVENTS.get(), hunts, HorrorConfig.MAX_HUNTS.get(), nightLevel == null ? "-" : Math.max(0, (nextPlanAt - tick + 19) / 20)) + " | " + encounterStatus() + " | " + nightmare.status(tick);
     }
     public String describe(ServerPlayer player) {
         PlayerState s = players.get(player.getUUID());
         if (s == null) return player.getGameProfile().getName() + ": no state in current night | " + psychology.describe(player,tick);
         return String.format(Locale.ROOT, "%s | eligible=%s zone=%s fear=%.1f pressure=%.1f darkness=%.2f noise=%.1f exposure=%.1f companions=%d personalPlans=%d grace=%ds cooldown=%ds",
                 player.getGameProfile().getName(), s.active, s.zone, s.fear, s.pressure, s.darkness, s.noise, s.exposure, s.companions, s.personalPlans,
-                Math.max(0, (s.graceUntil - tick + 19) / 20), Math.max(0, (s.cooldownUntil - tick + 19) / 20)) + " | " + psychology.describe(player,tick);
+                Math.max(0, (s.graceUntil - tick + 19) / 20), Math.max(0, (s.cooldownUntil - tick + 19) / 20)) + String.format(Locale.ROOT," | tension=%.1f fatigue=%.1f storyCues=%d",s.tension,s.fatigue,s.storyCues) + " | " + psychology.describe(player,tick);
     }
     public List<String> recent() { return List.copyOf(recent); }
     public void setPaused(boolean value) { paused = value; if (value) endNight(); }
     public boolean owns(MinecraftServer value) { return server == value; }
-    public void close() { endNight(); recent.clear(); }
+    public void close() { endNight(); nightmare.clearHistory(); recent.clear(); }
 }

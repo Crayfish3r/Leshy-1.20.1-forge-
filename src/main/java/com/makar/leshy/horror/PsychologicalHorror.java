@@ -63,6 +63,29 @@ public final class PsychologicalHorror {
         }
         atmosphere(p,s,cue,pressure,now);
     }
+    /** Scripted beats bypass only the ambient timer. Feature and target gates remain mandatory. */
+    public Vec3 storySoundPoint(ServerPlayer anchor) { return eligible(anchor)?soundPoint(anchor):null; }
+    public boolean storyCue(ServerPlayer p,CueKind kind,double tension,long now,Vec3 shared) {
+        if(!eligible(p) || kind.creature() || kind==CueKind.CLEAR || kind==CueKind.STING) return false;
+        Session s=session(p);
+        float strength=(float)(.40+.48*Math.max(0,Math.min(1,tension/100)));
+        if(kind.paranoia()) return paranoia(p,s,kind,now,strength);
+        if(kind==CueKind.DOUBLE) return paranormal(p,kind,now);
+        if(kind==CueKind.ECHO && (!HorrorConfig.PARANORMAL_ENABLED.get() || !HorrorConfig.ECHO_ENABLED.get())) return false;
+        Vec3 point;
+        if(kind==CueKind.SILHOUETTE) {
+            if(!HorrorConfig.SILHOUETTES.get()) return false;
+            point=apparition(p);
+        } else if(shared!=null) {
+            ServerLevel level=p.serverLevel(); BlockPos pos=BlockPos.containing(shared);
+            if(p.position().distanceToSqr(shared)>36*36 || !level.hasChunkAt(pos)
+                    || !level.getWorldBorder().isWithinBounds(pos) || !director.permitsStalkerPosition(level,shared.x,shared.z)) return false;
+            point=shared;
+        } else point=kind==CueKind.HEARTBEAT?p.position():soundPoint(p);
+        if(point==null) return false;
+        s.nextAmbient=Math.max(s.nextAmbient,now+HorrorConfig.CUE_COOLDOWN.get()*20L);
+        emit(p,s,kind,point,strength,now);return true;
+    }
     private boolean paranoia(ServerPlayer p,Session s,CueKind kind,long now,float strength) {
         if(!HorrorConfig.PARANOIA_ENABLED.get() || !eligible(p)) return false;
         Vec3 point=p.position();

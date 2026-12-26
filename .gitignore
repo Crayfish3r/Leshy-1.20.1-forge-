@@ -8,3 +8,5 @@ gradle/wrapper/gradle-wrapper.jar.tmp
 .leshy-patch-backups/
 
 .leshy-backups/
+
+.nightmare-test/

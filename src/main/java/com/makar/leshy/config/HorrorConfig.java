@@ -33,6 +33,8 @@ public final class HorrorConfig {
     public static final ForgeConfigSpec.BooleanValue DOORS_ENABLED, RESPECT_GRIEFING, MANTLE_ENABLED, WALL_ENABLED, SWIM_ENABLED;
     public static final ForgeConfigSpec.IntValue MANTLE_HEIGHT, WALL_HEIGHT, GAP_RANGE, DROP_HEIGHT, TRAVERSAL_COOLDOWN;
     public static final ForgeConfigSpec.DoubleValue SWIM_SPEED;
+    public static final ForgeConfigSpec.BooleanValue NIGHTMARE_ENABLED, NIGHTMARE_GROUPS, NIGHTMARE_ECHO;
+    public static final ForgeConfigSpec.IntValue NIGHTMARE_CONCURRENT, NIGHTMARE_GROUP_SIZE, NIGHTMARE_MAX_CUES, NIGHTMARE_REST;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("general");
@@ -53,6 +55,14 @@ public final class HorrorConfig {
         QUIET_CHANCE = b.defineInRange("quietNightChance", 0.20, 0.0, 1.0);
         SEVERE_CHANCE = b.defineInRange("severeNightChance", 0.15, 0.0, 1.0);
         HUNT_THRESHOLD = b.defineInRange("huntThreshold", 65.0, 0.0, 100.0);
+        b.pop(); b.push("nightmare");
+        NIGHTMARE_ENABLED=b.define("enabled",true);
+        NIGHTMARE_GROUPS=b.define("groupStories",true);
+        NIGHTMARE_ECHO=b.define("aftermathEcho",true);
+        NIGHTMARE_CONCURRENT=b.defineInRange("maxConcurrentStories",2,1,4);
+        NIGHTMARE_GROUP_SIZE=b.defineInRange("maxGroupSize",4,2,8);
+        NIGHTMARE_MAX_CUES=b.comment("Automatic scripted beats per player per night; manual tests do not count.").defineInRange("maxCuesPerPlayerPerNight",12,0,40);
+        NIGHTMARE_REST=b.defineInRange("restAfterStorySeconds",75,15,600);
         b.pop(); b.push("stalker");
         STALKER_ENABLED = b.define("enabled", true);
         SPAWN_MIN = b.defineInRange("spawnMinBlocks", 24, 16, 48);

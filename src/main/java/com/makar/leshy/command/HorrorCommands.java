@@ -3,6 +3,7 @@ package com.makar.leshy.command;
 import com.makar.leshy.Leshy;
 import com.makar.leshy.director.HorrorDirector;
 import com.makar.leshy.director.DirectorPolicy;
+import com.makar.leshy.director.NightmarePolicy;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -39,6 +40,27 @@ public final class HorrorCommands {
         var traversal=Commands.literal("traversal").executes(c->with(c.getSource(),HorrorDirector::traversalStatus));
         for(String action:new String[]{"mantle","wall","jump","drop","door","swim"})
             traversal.then(Commands.literal(action).executes(c->with(c.getSource(),d->d.debugTraversal(action))));
+        var nightmare=Commands.literal("nightmare").executes(c->with(c.getSource(),HorrorDirector::nightmareStatus));
+        nightmare.then(Commands.literal("next").executes(c->with(c.getSource(),HorrorDirector::debugStoryNext)));
+        nightmare.then(Commands.literal("stop").executes(c->with(c.getSource(),HorrorDirector::debugStoryStop)));
+        var run=Commands.literal("run");
+        for(var story:NightmarePolicy.Story.values()) {
+            var name=Commands.literal(story.name().toLowerCase(java.util.Locale.ROOT));
+            for(boolean group:new boolean[]{false,true}) {
+                var mode=Commands.literal(group?"group":"solo");
+                for(var climax:DirectorPolicy.Kind.values()) {
+                    if(climax!=DirectorPolicy.Kind.ATMOSPHERE && !NightmarePolicy.physical(story))continue;
+                    mode.then(Commands.literal(climax.name().toLowerCase(java.util.Locale.ROOT))
+                        .then(Commands.argument("target",EntityArgument.player()).executes(c->{
+                            var target=EntityArgument.getPlayer(c,"target");
+                            return with(c.getSource(),d->d.debugStory(target,story,group,climax));
+                        })));
+                }
+                name.then(mode);
+            }
+            run.then(name);
+        }
+        nightmare.then(run);
         dispatcher.register(Commands.literal("leshy").requires(s -> s.hasPermission(2))
                 .executes(c -> with(c.getSource(), HorrorDirector::status))
                 .then(cues)
@@ -46,6 +68,7 @@ public final class HorrorCommands {
                 .then(ai)
                 .then(combat)
                 .then(traversal)
+                .then(nightmare)
                 .then(Commands.literal("paranormal").executes(c->with(c.getSource(),HorrorDirector::paranormalStatus)))
                 .then(Commands.literal("predator").executes(c->with(c.getSource(),HorrorDirector::predatorStatus))
                     .then(Commands.literal("memory").executes(c->with(c.getSource(),HorrorDirector::predatorStatus)))
