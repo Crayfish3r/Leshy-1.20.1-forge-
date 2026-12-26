@@ -38,6 +38,10 @@ public final class PredatorSenses {
         visible.remove(p.getUUID());
         contacts.put(p.getUUID(),new Contact(blur(p.position(),3),Vec3.ZERO,now,.65,false,"lead"));
     }
+    public void confirmHit(ServerPlayer p,long now) {
+        visible.add(p.getUUID());
+        contacts.put(p.getUUID(),new Contact(p.position(),Vec3.ZERO,now,1,true,"close attack"));
+    }
     private Vec3 blur(Vec3 p,double radius) {
         double angle=random.nextDouble()*Math.PI*2, r=Math.sqrt(random.nextDouble())*radius;
         return p.add(Math.cos(angle)*r,0,Math.sin(angle)*r);

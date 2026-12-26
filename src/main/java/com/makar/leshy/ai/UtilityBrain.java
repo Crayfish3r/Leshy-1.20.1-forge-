@@ -1,6 +1,7 @@
 package com.makar.leshy.ai;
 
 import java.util.EnumMap;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Random;
 
@@ -16,7 +17,7 @@ public final class UtilityBrain {
         }
         public static Archetype roll(Random random) { return values()[random.nextInt(values().length)]; }
     }
-    public enum Intent { WATCH, SHADOW, FREEZE, REPOSITION, REVEAL, CHASE, WITHDRAW, SEARCH, AMBUSH, INTERCEPT }
+    public enum Intent { WATCH, SHADOW, FREEZE, REPOSITION, REVEAL, CHASE, WITHDRAW, SEARCH, AMBUSH, INTERCEPT, PHASE, SHIFT, DOUBLE, FEINT, ECHO }
     public record Context(double distance, boolean visible, boolean watched, int companions,
                           double light,double pressure,double health,boolean hunting,boolean revealed,
                           double age,boolean blocked,boolean remembered,boolean moving) {}
@@ -51,7 +52,8 @@ public final class UtilityBrain {
         confidence=approach(confidence,clamp(profile.confidence-.35*danger-.12*Math.min(3,c.companions())),dt*.020);
     }
     private static double approach(double value,double target,double step) { return clamp(value+Math.max(-step,Math.min(step,target-value))); }
-    public Intent choose(Context c) {
+    public Intent choose(Context c) { return choose(c,Set.of()); }
+    public Intent choose(Context c,Set<Intent> available) {
         scores.clear();
         double near=clamp(1-c.distance()/40), isolated=1.0/(1+c.companions());
         double danger=clamp(.42*c.light()+.38*c.pressure()+.20*(1-c.health()));
@@ -71,6 +73,12 @@ public final class UtilityBrain {
                     +.18*age-.38*danger-.28*exhaustion-.10*Math.min(3,c.companions()));
         }
         put(Intent.WITHDRAW,.04+.42*danger+.32*exhaustion+.27*age+.13*caution-.15*obsession+(c.blocked()?.35:0));
+        double uncanny=profile==Archetype.MANIPULATOR?.18:profile==Archetype.GHOST?.15:0;
+        if(available.contains(Intent.PHASE)) put(Intent.PHASE,.42+.23*caution+.19*patience+uncanny-.32*danger);
+        if(available.contains(Intent.SHIFT)) put(Intent.SHIFT,.40+.23*curiosity+.20*obsession+uncanny+(c.blocked()?.18:0)-.30*danger);
+        if(available.contains(Intent.DOUBLE)) put(Intent.DOUBLE,.45+.25*curiosity+.18*patience+uncanny-.22*danger);
+        if(available.contains(Intent.FEINT)) put(Intent.FEINT,.46+.24*caution+.20*irritation+uncanny-.23*danger);
+        if(available.contains(Intent.ECHO)) put(Intent.ECHO,.39+.28*curiosity+.22*obsession+uncanny-.22*danger);
         // Bounded random ranking, inertia and novelty: no deterministic action from a single threshold.
         double highest=scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
         // Sample only plausible near-best tactics. Poor options cannot win by pure luck.

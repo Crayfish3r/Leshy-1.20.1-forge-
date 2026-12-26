@@ -44,6 +44,9 @@ public final class StalkerEntity extends PathfinderMob {
     @Override protected void registerGoals() { }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
     @Override public boolean canChangeDimensions() { return false; }
+    void setPhased(boolean phased) { setInvisible(phased); }
+    // Avoid body pushing while vanished, but leave projectile hits, gravity and block collision intact.
+    @Override public boolean isPushable() { return !isInvisible() && super.isPushable(); }
     @Override public void tick() {
         if (level() instanceof ServerLevel serverLevel) {
             var director = Leshy.director(serverLevel.getServer());

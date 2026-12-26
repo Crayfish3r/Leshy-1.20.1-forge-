@@ -33,6 +33,9 @@ public final class PsychologicalHorror {
     private static final class Session {
         long activeUntil, nextAmbient, nextPulse, nextSting;
         int stings;
+        CueKind lastParanoia;
+        double dread;
+        long lastDread;
         UUID encounter;
         boolean startled;
     }
@@ -50,7 +53,39 @@ public final class PsychologicalHorror {
         if(now<s.nextAmbient) return;
         CueKind cue=kind==DirectorPolicy.Kind.ATMOSPHERE ? CuePolicy.atmosphere(random,pressure,HorrorConfig.SILHOUETTE_CHANCE.get()) : CueKind.BREATH;
         if(kind==DirectorPolicy.Kind.ATMOSPHERE && p.getUUID().equals(encounterTarget)) cue=CueKind.HEARTBEAT;
+        s.dread=ParanoiaPolicy.dread(s.dread,now-s.lastDread,pressure);s.lastDread=now;
+        if(kind==DirectorPolicy.Kind.ATMOSPHERE && HorrorConfig.PARANOIA_ENABLED.get()
+                && random.nextDouble()<ParanoiaPolicy.probability(HorrorConfig.PARANOIA_CHANCE.get(),s.dread)) {
+            var options=new ArrayList<CueKind>();
+            for(var k:CueKind.values()) if(k.paranoia() && k!=s.lastParanoia) options.add(k);
+            Collections.shuffle(options,random);
+            for(var k:options) if(paranoia(p,s,k,now,ParanoiaPolicy.strength(s.dread))) return;
+        }
         atmosphere(p,s,cue,pressure,now);
+    }
+    private boolean paranoia(ServerPlayer p,Session s,CueKind kind,long now,float strength) {
+        if(!HorrorConfig.PARANOIA_ENABLED.get() || !eligible(p)) return false;
+        Vec3 point=p.position();
+        switch(kind) {
+            case SILENCE -> { if(!HorrorConfig.SILENCE.get()) return false; }
+            case MIRROR -> { if(!HorrorConfig.MIRROR.get()) return false; }
+            case FLICKER -> { if(!HorrorConfig.FLICKER.get() || director.flashier().beam(p)==null) return false; }
+            case ALLY -> {
+                if(!HorrorConfig.ALLY.get() || !HorrorConfig.SILHOUETTES.get()) return false;
+                boolean companion=false;
+                for(ServerPlayer other:p.serverLevel().players()) if(other!=p && eligible(other) && other.distanceToSqr(p)<24*24) {companion=true;break;}
+                if(!companion) return false;
+                point=apparition(p);
+            }
+            case PERIPHERAL -> {
+                if(!HorrorConfig.PERIPHERAL.get() || !HorrorConfig.SILHOUETTES.get()) return false;
+                point=apparition(p,null,true);
+            }
+            default -> { return false; }
+        }
+        if(point==null) return false;
+        s.lastParanoia=kind;s.nextAmbient=now+HorrorConfig.CUE_COOLDOWN.get()*20L;
+        emit(p,s,kind,point,strength,now);return true;
     }
     private boolean atmosphere(ServerPlayer p,Session s,CueKind kind,double pressure,long now) {
         if(kind==CueKind.SILHOUETTE && !HorrorConfig.SILHOUETTES.get()) kind=CueKind.BREATH;
@@ -67,6 +102,8 @@ public final class PsychologicalHorror {
         if(kind.creature() || kind==CueKind.CLEAR || kind==CueKind.STING) return "Rejected: sting requires a real chase; use /leshy hunt";
         if(kind==CueKind.SILHOUETTE && !HorrorConfig.SILHOUETTES.get()) return "Rejected: silhouettes disabled";
         Session s=session(p);
+        if(kind.paranoia()) return paranoia(p,s,kind,now,.8F)?"Sent "+kind:"Rejected: disabled or no eligible cue context";
+        if(kind==CueKind.DOUBLE || kind==CueKind.ECHO) return paranormal(p,kind,now)?"Sent "+kind:"Rejected: disabled or no safe paranormal cue position";
         if(kind==CueKind.SILHOUETTE) {
             Vec3 point=apparition(p);
             if(point==null) return "Rejected: no valid visible dark position";
@@ -74,6 +111,25 @@ public final class PsychologicalHorror {
             emit(p,s,kind,point,0.8F,now); return "Sent SILHOUETTE";
         }
         return atmosphere(p,s,kind,80,now)?"Sent "+kind:"Rejected: no safe sound position";
+    }
+    /** Personal illusions: both positions are validated before sending either. No entities or damage. */
+    public boolean paranormal(ServerPlayer p,CueKind kind,long now) {
+        if(!eligible(p) || !HorrorConfig.PARANORMAL_ENABLED.get()) return false;
+        Session s=session(p);
+        if(kind==CueKind.DOUBLE && HorrorConfig.DOUBLE_ENABLED.get() && HorrorConfig.SILHOUETTES.get()) {
+            Vec3 a=apparition(p),b=a==null?null:apparition(p,a);
+            if(a==null || b==null) return false;
+            emit(p,s,kind,a,.72F,now);emit(p,s,kind,b,.72F,now);return true;
+        }
+        if(kind==CueKind.ECHO && HorrorConfig.ECHO_ENABLED.get()) {
+            Vec3 point=soundPoint(p);
+            if(point==null) return false;
+            emit(p,s,kind,point,.65F,now);return true;
+        }
+        return false;
+    }
+    public void feint(com.makar.leshy.entity.StalkerEntity mob,long now) {
+        if(HorrorConfig.PSYCHOLOGICAL_ENABLED.get()) creatureCue(mob,CueKind.CREATURE_RETREAT,now,.72F);
     }
     /** Runs after entity AI, validates current world and target before every new cue. */
     public void tick(long now,StalkerEncounter encounter) {
@@ -97,7 +153,7 @@ public final class PsychologicalHorror {
         if(!encounter.mob().getUUID().equals(s.encounter)) {
             s.encounter=encounter.mob().getUUID();s.startled=false;s.nextPulse=now;
         }
-        if(state==StalkerState.RETREATING) return;
+        if(state==StalkerState.RETREATING || encounter.phased()) return;
         if(state!=StalkerState.MANIFESTING && state!=StalkerState.CHASING && state!=StalkerState.WINDUP) return;
         double distance=p.distanceTo(encounter.mob());
         if(distance>32) return;
@@ -128,6 +184,7 @@ public final class PsychologicalHorror {
             lastStepPosition=live?encounter.mob().position():null; nextCreatureStep=now;
         }
         if(!live) return;
+        if(encounter.phased()) { lastStepPosition=encounter.mob().position(); return; }
         var mob=encounter.mob(); var state=encounter.state();
         if(state!=audibleState) {
             audibleState=state;
@@ -197,21 +254,24 @@ public final class PsychologicalHorror {
         return level.hasChunksAt(BlockPos.containing(Math.min(a.x,b.x)-1,Math.min(a.y,b.y),Math.min(a.z,b.z)-1),
                 BlockPos.containing(Math.max(a.x,b.x)+1,Math.max(a.y,b.y),Math.max(a.z,b.z)+1));
     }
-    private Vec3 apparition(ServerPlayer p) {
+    private Vec3 apparition(ServerPlayer p) { return apparition(p,null); }
+    private Vec3 apparition(ServerPlayer p,Vec3 exclude) { return apparition(p,exclude,false); }
+    private Vec3 apparition(ServerPlayer p,Vec3 exclude,boolean peripheral) {
         ServerLevel level=p.serverLevel();Vec3 eye=p.getEyePosition(),look=p.getLookAngle();
         double base=Math.atan2(look.z,look.x);
         for(int i=0;i<24;i++) {
-            double a=base+(random.nextBoolean()?1:-1)*(0.18+random.nextDouble()*0.45),d=12+random.nextDouble()*10;
+            double a=base+(random.nextBoolean()?1:-1)*(peripheral?.85+random.nextDouble()*.32:.18+random.nextDouble()*.45),d=12+random.nextDouble()*10;
             BlockPos center=BlockPos.containing(p.getX()+Math.cos(a)*d,p.getY(),p.getZ()+Math.sin(a)*d);
             for(int y:new int[]{0,1,-1,2,-2,3,-3}) {
                 BlockPos feet=center.offset(0,y,0);Vec3 pos=Vec3.atBottomCenterOf(feet),head=pos.add(0,1.5,0);
+                if(exclude!=null && exclude.distanceToSqr(pos)<36) continue;
                 if(feet.getY()<=level.getMinBuildHeight() || feet.getY()+3>=level.getMaxBuildHeight()
                         || !level.hasChunksAt(feet.offset(-1,-1,-1),feet.offset(1,3,1))
                         || !level.getWorldBorder().isWithinBounds(feet) || !director.permitsStalkerPosition(level,pos.x,pos.z)
                         || level.getBrightness(LightLayer.BLOCK,feet.above())>=HorrorConfig.DARK_LIGHT.get()
                         || !level.getBlockState(feet.below()).isFaceSturdy(level,feet.below(),Direction.UP)) continue;
                 AABB box=new AABB(pos.x-0.31,pos.y,pos.z-0.31,pos.x+0.31,pos.y+1.95,pos.z+0.31);
-                if(!level.noCollision(p,box) || level.containsAnyLiquid(box) || look.dot(head.subtract(eye).normalize())<0.63) continue;
+                if(!level.noCollision(p,box) || level.containsAnyLiquid(box) || look.dot(head.subtract(eye).normalize())<(peripheral?.30:.63)) continue;
                 // No raycast across an unloaded chunk: check the whole XZ bounding rectangle first.
                 if(!loadedRay(level,eye,head)) continue;
                 if(level.clip(new ClipContext(eye,head,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p)).getType()==HitResult.Type.MISS) return pos;

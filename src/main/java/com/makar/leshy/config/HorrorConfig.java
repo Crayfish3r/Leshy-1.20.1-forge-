@@ -23,6 +23,10 @@ public final class HorrorConfig {
     public static final ForgeConfigSpec.BooleanValue AI_ENABLED;
     public static final ForgeConfigSpec.IntValue SIGHT_RANGE, HEARING_RANGE, MEMORY_SECONDS, SEARCH_SECONDS,
             SWITCH_SECONDS, MAX_SWITCHES, AMBUSH_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue PARANORMAL_ENABLED, PHASE_ENABLED, SHIFT_ENABLED, DOUBLE_ENABLED, FEINT_ENABLED, ECHO_ENABLED;
+    public static final ForgeConfigSpec.IntValue ABILITY_COOLDOWN, ABILITY_LIMIT, PHASE_TICKS, SHIFT_RANGE, FEINT_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue PARANOIA_ENABLED, RETALIATION, SILENCE, MIRROR, ALLY, FLICKER, PERIPHERAL;
+    public static final ForgeConfigSpec.DoubleValue PURSUIT_BOOST, PARANOIA_CHANCE;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("general");
@@ -71,6 +75,18 @@ public final class HorrorConfig {
         SWITCH_SECONDS=b.defineInRange("targetSwitchCooldownSeconds",12,3,60);
         MAX_SWITCHES=b.defineInRange("maxTargetSwitchesPerEncounter",3,0,8);
         AMBUSH_SECONDS=b.defineInRange("ambushWaitSeconds",10,2,30);
+        b.pop(); b.push("paranormal");
+        PARANORMAL_ENABLED=b.define("enabled",true);
+        PHASE_ENABLED=b.define("phase",true);
+        SHIFT_ENABLED=b.define("spatialShift",true);
+        DOUBLE_ENABLED=b.define("doubles",true);
+        FEINT_ENABLED=b.define("falseRetreat",true);
+        ECHO_ENABLED=b.define("phantomCalls",true);
+        ABILITY_COOLDOWN=b.defineInRange("abilityCooldownSeconds",18,5,120);
+        ABILITY_LIMIT=b.defineInRange("maxAbilitiesPerEncounter",3,0,10);
+        PHASE_TICKS=b.defineInRange("phaseTicks",44,20,80);
+        SHIFT_RANGE=b.defineInRange("maxShiftBlocks",24,12,32);
+        FEINT_SECONDS=b.defineInRange("falseRetreatSeconds",6,3,12);
         b.pop(); b.push("psychological");
         PSYCHOLOGICAL_ENABLED=b.define("enabled",true);
         SILHOUETTES=b.define("silhouettes",true);
@@ -81,6 +97,17 @@ public final class HorrorConfig {
         STING_COOLDOWN=b.defineInRange("jumpscareCooldownSeconds",120,30,600);
         SILHOUETTE_CHANCE=b.defineInRange("silhouetteChance",0.35,0.0,1.0);
         STING_DISTANCE=b.defineInRange("jumpscareDistance",8.0,3.0,12.0);
+        b.pop(); b.push("paranoia");
+        PARANOIA_ENABLED=b.define("enabled",true);
+        SILENCE=b.define("deadSilence",true);
+        MIRROR=b.define("mirrorSteps",true);
+        ALLY=b.define("falseAlly",true);
+        FLICKER=b.define("flashlightInterference",true);
+        PERIPHERAL=b.define("peripheralVisions",true);
+        PARANOIA_CHANCE=b.defineInRange("chancePerAtmospherePlan",.48,0.0,1.0);
+        b.pop(); b.push("combatPolish");
+        RETALIATION=b.define("retaliateWhenStruck",true);
+        PURSUIT_BOOST=b.defineInRange("pursuitSpeedFactor",1.25,1.0,1.5);
         b.pop(); b.push("resistance");
         RESISTANCE_ENABLED=b.define("enabled",true);
         LIGHT_RATE=b.defineInRange("lightPressurePerSecond",14.0,0.0,60.0);

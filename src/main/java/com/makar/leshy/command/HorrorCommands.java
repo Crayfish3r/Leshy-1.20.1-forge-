@@ -34,6 +34,7 @@ public final class HorrorCommands {
                 .then(cues)
                 .then(profile)
                 .then(ai)
+                .then(Commands.literal("paranormal").executes(c->with(c.getSource(),HorrorDirector::paranormalStatus)))
                 .then(Commands.literal("predator").executes(c->with(c.getSource(),HorrorDirector::predatorStatus))
                     .then(Commands.literal("memory").executes(c->with(c.getSource(),HorrorDirector::predatorStatus)))
                     .then(Commands.literal("retarget").then(Commands.argument("target",EntityArgument.player())

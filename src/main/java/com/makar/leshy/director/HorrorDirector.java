@@ -234,6 +234,9 @@ public final class HorrorDirector {
         }
         remember("retarget "+previous+" -> "+target.getGameProfile().getName());
     }
+    public boolean paranormalCue(ServerPlayer p,com.makar.leshy.horror.CueKind kind) { return psychology.paranormal(p,kind,tick); }
+    public void feintCue(StalkerEntity mob) { psychology.feint(mob,tick); }
+    public String paranormalStatus() { return encounter==null?"No active encounter":encounter.paranormalStatus(tick); }
     public String predatorStatus() { return encounter==null?"No active encounter":encounter.memoryStatus(tick); }
     public String debugRetarget(ServerPlayer p) { return encounter==null?"Rejected: no active encounter":encounter.debugRetarget(p,tick); }
     public boolean huntAllowed() { return liveNight() && NightPhase.at(nightLevel.getDayTime()).permitsHunt(); }

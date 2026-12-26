@@ -17,7 +17,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 public final class HorrorNetwork {
-    private static final String VERSION="2";
+    private static final String VERSION="4";
     private static final SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(
             new ResourceLocation(Leshy.MOD_ID,"horror"), ()->VERSION, VERSION::equals, VERSION::equals);
     private HorrorNetwork() {}
