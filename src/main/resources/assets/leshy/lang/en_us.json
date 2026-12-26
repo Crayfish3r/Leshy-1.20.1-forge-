@@ -1,0 +1,14 @@
+{
+  "entity.leshy.stalker": "Leshy",
+  "subtitles.leshy.footsteps": "Footsteps",
+  "subtitles.leshy.knock": "Knocking",
+  "subtitles.leshy.whisper": "Whispering",
+  "subtitles.leshy.breath": "Heavy breathing",
+  "subtitles.leshy.heartbeat": "Heartbeat",
+  "subtitles.leshy.sting": "Leshy shriek",
+  "subtitles.leshy.creature_manifest": "Leshy growls",
+  "subtitles.leshy.creature_hunt": "Leshy begins the chase",
+  "subtitles.leshy.creature_strike": "Leshy winds up",
+  "subtitles.leshy.creature_retreat": "Leshy retreats",
+  "subtitles.leshy.creature_step": "Leshy footsteps"
+}

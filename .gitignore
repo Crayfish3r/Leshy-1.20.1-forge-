@@ -1,0 +1,8 @@
+.gradle/
+build/
+run/
+.idea/
+*.iml
+gradle/wrapper/gradle-wrapper.jar.tmp
+
+.leshy-patch-backups/

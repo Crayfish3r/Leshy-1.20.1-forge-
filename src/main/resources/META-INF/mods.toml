@@ -1,0 +1,40 @@
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="All Rights Reserved"
+[[mods]]
+modId="leshy"
+version="0.5.1"
+displayName="LESHY — Intelligence"
+authors="makar"
+description="Server-authoritative night horror, stalking, resistance and personal psychological effects in Lesetsk."
+[[dependencies.leshy]]
+modId="forge"
+mandatory=true
+versionRange="[47.4,47.5)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.leshy]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.leshy]]
+modId="utopia"
+mandatory=false
+versionRange="[0.5.6,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.leshy]]
+modId="tacz"
+mandatory=false
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.leshy]]
+modId="flashieratmosphere"
+mandatory=false
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"
