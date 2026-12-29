@@ -15,7 +15,7 @@ public final class HorrorCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var cues=Commands.literal("cue");
         for(var kind:com.makar.leshy.horror.CueKind.values()) {
-            if(kind.creature() || kind==com.makar.leshy.horror.CueKind.CLEAR || kind==com.makar.leshy.horror.CueKind.STING) continue;
+            if(kind.creature() || kind==com.makar.leshy.horror.CueKind.CLEAR) continue;
             cues.then(Commands.literal(kind.name().toLowerCase(java.util.Locale.ROOT)).then(Commands.argument("target",EntityArgument.player())
                 .executes(c->{var target=EntityArgument.getPlayer(c,"target");return with(c.getSource(),d->d.debugCue(target,kind));})));
         }
@@ -38,7 +38,7 @@ public final class HorrorCommands {
         combat.then(Commands.literal("burst").executes(c->with(c.getSource(),d->d.debugMovement(false))));
         combat.then(Commands.literal("jump").executes(c->with(c.getSource(),d->d.debugMovement(true))));
         var traversal=Commands.literal("traversal").executes(c->with(c.getSource(),HorrorDirector::traversalStatus));
-        for(String action:new String[]{"mantle","wall","jump","drop","door","swim"})
+        for(String action:new String[]{"mantle","wall","jump","drop","door","swim","crawl"})
             traversal.then(Commands.literal(action).executes(c->with(c.getSource(),d->d.debugTraversal(action))));
         var nightmare=Commands.literal("nightmare").executes(c->with(c.getSource(),HorrorDirector::nightmareStatus));
         nightmare.then(Commands.literal("next").executes(c->with(c.getSource(),HorrorDirector::debugStoryNext)));

@@ -1,11 +1,11 @@
-"""Temporary original mono audio and simple textures. Requires numpy, scipy, Pillow, ffmpeg."""
+"""Reproduce the 0.3.0 placeholders in an isolated legacy export directory."""
 from pathlib import Path
 import json, subprocess, tempfile
 import numpy as np
 from scipy.signal import butter, sosfilt
 from scipy.io.wavfile import write
 from PIL import Image, ImageDraw, ImageFilter
-root=Path(__file__).resolve().parents[1]/'src/main/resources/assets/leshy'
+root=Path(__file__).resolve().parents[1]/'build/legacy-horror-assets/assets/leshy'
 sounds=root/'sounds'; sounds.mkdir(parents=True,exist_ok=True)
 rng=np.random.default_rng(12831); sr=24000
 

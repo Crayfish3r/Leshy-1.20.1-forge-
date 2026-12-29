@@ -10,7 +10,7 @@ import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
 
-/** Encounter-local evidence only. Raw positions are used by sensors, never by navigation. */
+/** Encounter-local evidence used before active pursuit. */
 public final class PredatorSenses {
     public record Contact(Vec3 point, Vec3 velocity, long time, double certainty, boolean sight, String source) {
         public double confidence(long now) {

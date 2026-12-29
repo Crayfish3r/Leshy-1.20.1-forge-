@@ -1,9 +1,11 @@
 package com.makar.leshy.horror;
 
+import com.makar.leshy.ai.PursuitPolicy;
 import com.makar.leshy.config.HorrorConfig;
 import com.makar.leshy.director.DirectorPolicy;
 import com.makar.leshy.director.HorrorDirector;
 import com.makar.leshy.entity.StalkerEncounter;
+import com.makar.leshy.entity.StalkerEntity;
 import com.makar.leshy.entity.StalkerState;
 import com.makar.leshy.network.HorrorNetwork;
 import net.minecraft.core.BlockPos;
@@ -28,16 +30,15 @@ public final class PsychologicalHorror {
     private UUID encounterTarget, audibleEncounter;
     private StalkerState audibleState;
     private Vec3 lastStepPosition;
-    private long nextCreatureStep;
+    private CueKind lastMovement;
+    private double movementDistance;
+    private long nextCreatureStep, nextCreatureBreath, nextHuntRoar, nextManifestRoar;
     private final Set<UUID> creatureListeners=new HashSet<>();
     private static final class Session {
-        long activeUntil, nextAmbient, nextPulse, nextSting;
-        int stings;
+        long activeUntil, nextAmbient;
         CueKind lastParanoia;
         double dread;
         long lastDread;
-        UUID encounter;
-        boolean startled;
     }
     public PsychologicalHorror(MinecraftServer server,HorrorDirector director) { this.server=server;this.director=director; }
     private boolean eligible(ServerPlayer p) { return HorrorConfig.PSYCHOLOGICAL_ENABLED.get() && director.validHorrorTarget(p); }
@@ -52,7 +53,6 @@ public final class PsychologicalHorror {
         Session s=session(p);
         if(now<s.nextAmbient) return;
         CueKind cue=kind==DirectorPolicy.Kind.ATMOSPHERE ? CuePolicy.atmosphere(random,pressure,HorrorConfig.SILHOUETTE_CHANCE.get()) : CueKind.BREATH;
-        if(kind==DirectorPolicy.Kind.ATMOSPHERE && p.getUUID().equals(encounterTarget)) cue=CueKind.HEARTBEAT;
         s.dread=ParanoiaPolicy.dread(s.dread,now-s.lastDread,pressure);s.lastDread=now;
         if(kind==DirectorPolicy.Kind.ATMOSPHERE && HorrorConfig.PARANOIA_ENABLED.get()
                 && random.nextDouble()<ParanoiaPolicy.probability(HorrorConfig.PARANOIA_CHANCE.get(),s.dread)) {
@@ -66,7 +66,7 @@ public final class PsychologicalHorror {
     /** Scripted beats bypass only the ambient timer. Feature and target gates remain mandatory. */
     public Vec3 storySoundPoint(ServerPlayer anchor) { return eligible(anchor)?soundPoint(anchor):null; }
     public boolean storyCue(ServerPlayer p,CueKind kind,double tension,long now,Vec3 shared) {
-        if(!eligible(p) || kind.creature() || kind==CueKind.CLEAR || kind==CueKind.STING) return false;
+        if(!eligible(p) || kind.creature() || kind==CueKind.CLEAR) return false;
         Session s=session(p);
         float strength=(float)(.40+.48*Math.max(0,Math.min(1,tension/100)));
         if(kind.paranoia()) return paranoia(p,s,kind,now,strength);
@@ -122,7 +122,7 @@ public final class PsychologicalHorror {
     }
     public String debug(ServerPlayer p,CueKind kind,long now) {
         if(!eligible(p)) return "Rejected: night, protected target or psychological horror disabled";
-        if(kind.creature() || kind==CueKind.CLEAR || kind==CueKind.STING) return "Rejected: sting requires a real chase; use /leshy hunt";
+        if(kind.creature() || kind==CueKind.CLEAR) return "Rejected: creature cues are played by an active encounter";
         if(kind==CueKind.SILHOUETTE && !HorrorConfig.SILHOUETTES.get()) return "Rejected: silhouettes disabled";
         Session s=session(p);
         if(kind.paranoia()) return paranoia(p,s,kind,now,.8F)?"Sent "+kind:"Rejected: disabled or no eligible cue context";
@@ -151,7 +151,7 @@ public final class PsychologicalHorror {
         }
         return false;
     }
-    public void feint(com.makar.leshy.entity.StalkerEntity mob,long now) {
+    public void feint(StalkerEntity mob,long now) {
         if(HorrorConfig.PSYCHOLOGICAL_ENABLED.get()) creatureCue(mob,CueKind.CREATURE_RETREAT,now,.72F);
     }
     /** Runs after entity AI, validates current world and target before every new cue. */
@@ -168,32 +168,6 @@ public final class PsychologicalHorror {
             if(p==null || !eligible(p)) clearActive(id);
             else if(s==null || now>=s.activeUntil) clearActive(id);
         }
-        if(encounter==null || encounter.mob().isRemoved() || !encounter.mob().isAlive()) return;
-        ServerPlayer p=server.getPlayerList().getPlayer(target);
-        if(p==null || !eligible(p)) return;
-        var state=encounter.state();
-        Session s=session(p);
-        if(!encounter.mob().getUUID().equals(s.encounter)) {
-            s.encounter=encounter.mob().getUUID();s.startled=false;s.nextPulse=now;
-        }
-        if(state==StalkerState.RETREATING || encounter.phased()) return;
-        if(state!=StalkerState.MANIFESTING && state!=StalkerState.CHASING && state!=StalkerState.WINDUP) return;
-        double distance=p.distanceTo(encounter.mob());
-        if(distance>32) return;
-        if(HorrorConfig.JUMPSCARES.get() && !s.startled && (encounter.debug() || (now>=s.nextSting && s.stings<HorrorConfig.MAX_STINGS.get()))
-                && distance<=HorrorConfig.STING_DISTANCE.get() && loadedRay(p.serverLevel(),p.getEyePosition(),encounter.mob().getEyePosition())
-                && p.hasLineOfSight(encounter.mob())) {
-            Vec3 delta=encounter.mob().getEyePosition().subtract(p.getEyePosition());
-            if(p.getLookAngle().dot(delta.normalize())>0.62) {
-                s.startled=true;if(!encounter.debug()) { s.stings++;s.nextSting=now+HorrorConfig.STING_COOLDOWN.get()*20L; }
-                s.nextPulse=now+HorrorConfig.PULSE_SECONDS.get()*20L;
-                emit(p,s,CueKind.STING,encounter.mob().position(),0.85F,now);return;
-            }
-        }
-        if(now>=s.nextPulse) {
-            s.nextPulse=now+HorrorConfig.PULSE_SECONDS.get()*20L;
-            emit(p,s,CueKind.HEARTBEAT,p.position(),(float)(0.35+0.55*(1-Math.min(1,distance/32))),now);
-        }
     }
     /** Actual creature cues are shared only with eligible players nearby, unlike hallucinations.
      * Server state transitions own timing. Clients use the existing bounded sound queue. */
@@ -204,48 +178,100 @@ public final class PsychologicalHorror {
         if(!Objects.equals(id,audibleEncounter)) {
             for(UUID listener:List.copyOf(creatureListeners)) clearActive(listener);
             creatureListeners.clear(); audibleEncounter=id; audibleState=null;
-            lastStepPosition=live?encounter.mob().position():null; nextCreatureStep=now;
+            resetMovement(null);
+            nextCreatureStep=now;
+            nextCreatureBreath=now+30;
+            nextHuntRoar=now;
+            nextManifestRoar=now;
         }
         if(!live) return;
         // Remove expired listeners, but retain anyone with a live cue for encounter-end cleanup.
         if(now%5==0) creatureListeners.removeIf(listener->!playing.contains(listener));
-        if(encounter.phased()) { lastStepPosition=encounter.mob().position(); return; }
+        if(encounter.phased()) { resetMovement(encounter.mob().position());return; }
         var mob=encounter.mob(); var state=encounter.state();
         if(state!=audibleState) {
             audibleState=state;
-            // Fade out fear cues immediately when the threat starts retreating, then play its exit cue.
-            if(state==StalkerState.RETREATING) clearActive(encounter.targetId());
-            CueKind cue=switch(state) {
-                case MANIFESTING -> CueKind.CREATURE_MANIFEST;
-                case CHASING -> CueKind.CREATURE_HUNT;
-                case WINDUP -> CueKind.CREATURE_STRIKE;
-                case RETREATING -> CueKind.CREATURE_RETREAT;
-                default -> null;
-            };
-            // A WINDUP returns to CHASING after every swing; do not roar each time.
-            if(cue==CueKind.CREATURE_HUNT && Objects.equals(sessionForHuntRoar,id)) cue=null;
-            if(cue==CueKind.CREATURE_HUNT) sessionForHuntRoar=id;
-            if(cue!=null) creatureCue(mob,cue,now,.82F);
-        }
-        if(now%5==0 && now>=nextCreatureStep) {
-            Vec3 pos=mob.position();
-            if(mob.onGround() && lastStepPosition!=null && pos.distanceToSqr(lastStepPosition)>.30
-                    && (state==StalkerState.FOLLOWING || state==StalkerState.CHASING || state==StalkerState.RETREATING)) {
-                creatureCue(mob,CueKind.CREATURE_STEP,now,state==StalkerState.CHASING?.68F:.45F);
-                nextCreatureStep=now+(state==StalkerState.CHASING?9:15);
-                lastStepPosition=pos;
-            } else if(state==StalkerState.OBSERVING || state==StalkerState.WINDUP || state==StalkerState.MANIFESTING) {
-                lastStepPosition=pos;
+            switch(state) {
+                case MANIFESTING -> {
+                    if(now>=nextManifestRoar) {
+                        creatureCue(mob,CueKind.CREATURE_MANIFEST,now,.78F);
+                        nextManifestRoar=now+280;
+                        nextCreatureBreath=now+CueKind.CREATURE_MANIFEST.duration+10;
+                    }
+                }
+                case WINDUP -> creatureCue(mob,CueKind.CREATURE_STRIKE,now,.64F);
+                case RETREATING -> creatureCue(mob,CueKind.CREATURE_RETREAT,now,.72F);
+                default -> { }
             }
         }
+        boolean chasing=state==StalkerState.CHASING;
+        if(chasing && now>=nextHuntRoar) {
+            creatureCue(mob,CueKind.CREATURE_HUNT,now,.94F);
+            nextHuntRoar=now+PursuitPolicy.roarDelay(random);
+            nextCreatureBreath=now+CueKind.CREATURE_HUNT.duration+14;
+        }
+        if(now>=nextCreatureBreath && (chasing || state==StalkerState.OBSERVING || state==StalkerState.FOLLOWING)) {
+            creatureCue(mob,CueKind.CREATURE_BREATH,now,chasing?.78F:.52F);
+            nextCreatureBreath=now+(chasing?67:105)+random.nextInt(39);
+        }
+        movementAudio(mob,state,now);
     }
-    private UUID sessionForHuntRoar;
-    private void creatureCue(com.makar.leshy.entity.StalkerEntity mob,CueKind cue,long now,float strength) {
-        double radius=cue==CueKind.CREATURE_STEP?18:32;
+
+    private void resetMovement(Vec3 position) {
+        lastStepPosition=position;
+        lastMovement=null;
+        movementDistance=0;
+    }
+
+    private void movementAudio(StalkerEntity mob,StalkerState state,long now) {
+        Vec3 position=mob.position();
+        if(lastStepPosition==null || state==StalkerState.OBSERVING || state==StalkerState.MANIFESTING || state==StalkerState.WINDUP) {
+            resetMovement(position);
+            return;
+        }
+        Vec3 delta=position.subtract(lastStepPosition);
+        lastStepPosition=position;
+        CueKind movement=switch(mob.visualMotion()) {
+            case StalkerEntity.MOTION_CLIMB -> CueKind.CREATURE_CLIMB;
+            case StalkerEntity.MOTION_CRAWL -> CueKind.CREATURE_CRAWL;
+            case StalkerEntity.MOTION_SWIM, StalkerEntity.MOTION_VAULT -> null;
+            default -> mob.crawling()?CueKind.CREATURE_CRAWL:mob.onGround()?CueKind.CREATURE_STEP:null;
+        };
+        if(movement!=lastMovement || delta.lengthSqr()>1.44) {
+            lastMovement=movement;
+            movementDistance=0;
+            return;
+        }
+        if(movement==null) return;
+        double travel=movement==CueKind.CREATURE_CLIMB?delta.length():delta.horizontalDistance();
+        if(travel<.025) return;
+        boolean chasing=state==StalkerState.CHASING;
+        double stepDistance=movement==CueKind.CREATURE_STEP?(chasing?1.10:.72):.65;
+        movementDistance=Math.min(stepDistance,movementDistance+travel);
+        if(now<nextCreatureStep || movementDistance<stepDistance) return;
+        creatureCue(mob,movement,now,movement==CueKind.CREATURE_STEP && chasing?.82F:.66F);
+        movementDistance=0;
+        nextCreatureStep=now+(movement==CueKind.CREATURE_STEP && chasing?7:10)+random.nextInt(3);
+    }
+
+    private void creatureCue(StalkerEntity mob,CueKind cue,long now,float strength) {
+        double radius=switch(cue) {
+            case CREATURE_HUNT -> 36;
+            case CREATURE_MANIFEST -> 30;
+            case CREATURE_CRAWL -> 14;
+            case CREATURE_CLIMB, CREATURE_BREATH -> 18;
+            default -> 20;
+        };
+        Vec3 point=switch(cue) {
+            case CREATURE_BREATH, CREATURE_HUNT, CREATURE_MANIFEST -> mob.getEyePosition().add(0,-.17,0);
+            case CREATURE_CLIMB -> mob.getEyePosition().add(0,-.6,0);
+            case CREATURE_STEP, CREATURE_CRAWL -> mob.position().add(0,.12,0);
+            default -> mob.position().add(0,.8,0);
+        };
         for(ServerPlayer p:((ServerLevel)mob.level()).players()) {
-            if(p.distanceToSqr(mob)>radius*radius || !eligible(p)) continue;
+            if(p.distanceToSqr(point)>radius*radius || !eligible(p)) continue;
             creatureListeners.add(p.getUUID());
-            emit(p,session(p),cue,mob.position(),strength,now);
+            emit(p,session(p),cue,point,strength,now);
         }
     }
     private void clearActive(UUID id) {
@@ -262,11 +288,11 @@ public final class PsychologicalHorror {
     public void end() {
         for(UUID id:List.copyOf(playing)) clearActive(id);
         playing.clear();sessions.clear();encounterTarget=null;
-        creatureListeners.clear();audibleEncounter=null;audibleState=null;lastStepPosition=null;sessionForHuntRoar=null;
+        creatureListeners.clear();audibleEncounter=null;audibleState=null;resetMovement(null);
     }
     public String describe(ServerPlayer p,long now) {
         Session s=sessions.get(p.getUUID());
-        return s==null?"horror: no cues":"horror: active="+playing.contains(p.getUUID())+" stings="+s.stings+" cueCooldown="+Math.max(0,(s.nextAmbient-now+19)/20)+"s";
+        return s==null?"horror: no cues":"horror: active="+playing.contains(p.getUUID())+" cueCooldown="+Math.max(0,(s.nextAmbient-now+19)/20)+"s";
     }
     private Vec3 soundPoint(ServerPlayer p) {
         ServerLevel level=p.serverLevel(); Vec3 look=p.getLookAngle();

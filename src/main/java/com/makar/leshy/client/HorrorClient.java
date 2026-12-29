@@ -6,7 +6,6 @@ import com.makar.leshy.horror.CueKind;
 import com.makar.leshy.horror.ParanoiaPolicy;
 import com.makar.leshy.network.HorrorPacket;
 import com.mojang.math.Axis;
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -21,7 +20,6 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.sound.PlaySoundEvent;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -37,7 +35,6 @@ import java.util.Locale;
 @Mod.EventBusSubscriber(modid=Leshy.MOD_ID,value=Dist.CLIENT)
 public final class HorrorClient {
     private static final ResourceLocation SHADOW=new ResourceLocation(Leshy.MOD_ID,"textures/entity/shadow.png");
-    private static final ResourceLocation FACE=new ResourceLocation(Leshy.MOD_ID,"textures/gui/sting.png");
     private static ClientLevel level;
     private static LocalPlayer player;
     private static long tick;
@@ -47,7 +44,7 @@ public final class HorrorClient {
         final AbstractClientPlayer ally; int focus;
         Illusion(Vec3 point,long until,float yaw,CueKind kind,AbstractClientPlayer ally) { this.point=point;this.until=until;this.yaw=yaw;this.kind=kind;this.ally=ally; }
     }
-    private static long pressureUntil, stingUntil, silenceUntil, mirrorUntil, flickerUntil, mirrorDue;
+    private static long silenceUntil, mirrorUntil, flickerUntil, mirrorDue;
     private static float flickerStrength;
     private static Vec3 mirrorLast, mirrorPoint;
     private static double mirrorTravel;
@@ -65,7 +62,6 @@ public final class HorrorClient {
         if(sound!=null && (sound.getSource()==SoundSource.AMBIENT || sound.getSource()==SoundSource.WEATHER)
                 && !Leshy.MOD_ID.equals(sound.getLocation().getNamespace())) event.setSound(null);
     }
-    private static float pressureStrength, stingStrength;
     private static LeshyModel model;
     private static final ArrayDeque<Playing> sounds=new ArrayDeque<>();
     private record Playing(SimpleSoundInstance sound,CueKind kind,long until) {}
@@ -86,7 +82,6 @@ public final class HorrorClient {
         Vec3 point=new Vec3(packet.x(),packet.y(),packet.z());
         if(mc.player.distanceToSqr(point)>64*64) return;
         var kind=packet.kind();
-        if(kind==CueKind.STING && !ClientHorrorConfig.JUMPSCARE.get()) return;
         if(kind==CueKind.SILENCE) {
             if(ClientHorrorConfig.SILENCE.get() && ClientHorrorConfig.AUDIO.get()) {
                 silenceUntil=tick+kind.duration;
@@ -116,27 +111,48 @@ public final class HorrorClient {
             illusions.addLast(new Illusion(point,tick+kind.duration,yaw,kind,ally));
             if(model==null) model=new LeshyModel(mc.getEntityModels().bakeLayer(StalkerRenderer.LAYER));
         }
-        if(kind==CueKind.HEARTBEAT || kind==CueKind.STING || kind==CueKind.BREATH || kind==CueKind.PERIPHERAL) {
-            pressureUntil=tick+kind.duration; pressureStrength=packet.strength();
-        }
-        if(kind==CueKind.STING) { illusions.clear();model=null;allyModel=null;stingUntil=tick+kind.duration;stingStrength=packet.strength(); }
         if(kind==CueKind.ALLY || kind==CueKind.PERIPHERAL) return;
-        if(ClientHorrorConfig.AUDIO.get() && ClientHorrorConfig.VOLUME.get()>0) {
-            boolean relative=kind==CueKind.HEARTBEAT;
-            String name=kind==CueKind.ECHO?"creature_hunt":(kind==CueKind.SILHOUETTE || kind==CueKind.DOUBLE)?"breath":kind.name().toLowerCase(Locale.ROOT);
-            float gain=(float)(ClientHorrorConfig.VOLUME.get()*(0.30+0.65*packet.strength()));
-            var sound=new SimpleSoundInstance(new ResourceLocation(Leshy.MOD_ID,name),SoundSource.AMBIENT,gain,1F,
-                    RandomSource.create(),false,0,relative?SoundInstance.Attenuation.NONE:SoundInstance.Attenuation.LINEAR,
-                    relative?0:point.x,relative?0:point.y,relative?0:point.z,relative);
-            while(sounds.size()>=4) mc.getSoundManager().stop(sounds.removeFirst().sound());
-            sounds.addLast(new Playing(sound,kind,tick+kind.duration));mc.getSoundManager().play(sound);
-        }
+        play(mc,kind,point,packet.strength());
+    }
+
+    private static void play(Minecraft mc,CueKind kind,Vec3 point,float strength) {
+        float volume=ClientHorrorConfig.VOLUME.get().floatValue();
+        if(!ClientHorrorConfig.AUDIO.get() || volume<=0) return;
+        boolean relative=kind==CueKind.HEARTBEAT;
+        String name=switch(kind) {
+            case ECHO -> "creature_echo";
+            case SILHOUETTE, DOUBLE -> "breath";
+            case MIRROR -> "creature_step";
+            default -> kind.name().toLowerCase(Locale.ROOT);
+        };
+        float level=switch(kind) {
+            case CREATURE_HUNT -> .80F;
+            case CREATURE_MANIFEST -> .66F;
+            case CREATURE_STEP, CREATURE_CRAWL, CREATURE_CLIMB -> .60F;
+            case CREATURE_BREATH, CREATURE_STRIKE, CREATURE_RETREAT -> .53F;
+            case HEARTBEAT, ECHO, MIRROR, SILHOUETTE, DOUBLE -> .40F;
+            default -> .52F;
+        };
+        var random=RandomSource.create();
+        float pitch=switch(kind) {
+            case CREATURE_STEP, CREATURE_CRAWL, CREATURE_CLIMB -> .96F+.08F*random.nextFloat();
+            case MIRROR -> .93F;
+            default -> 1F;
+        };
+        float gain=volume*level*(.58F+.42F*strength);
+        var sound=new SimpleSoundInstance(new ResourceLocation(Leshy.MOD_ID,name),SoundSource.AMBIENT,gain,pitch,
+                random,false,0,relative?SoundInstance.Attenuation.NONE:SoundInstance.Attenuation.LINEAR,
+                relative?0:point.x,relative?0:point.y,relative?0:point.z,relative);
+        while(sounds.size()>=6) mc.getSoundManager().stop(sounds.removeFirst().sound());
+        int lifetime=kind==CueKind.MIRROR?12:kind.duration;
+        sounds.addLast(new Playing(sound,kind,tick+lifetime));
+        mc.getSoundManager().play(sound);
     }
     private static void clear() {
         Minecraft mc=Minecraft.getInstance();
         for(var s:sounds) mc.getSoundManager().stop(s.sound());
-        sounds.clear();illusions.clear();model=null;pressureUntil=stingUntil=0;
-        pressureStrength=stingStrength=flickerStrength=0; silenceUntil=mirrorUntil=flickerUntil=mirrorDue=0;mirrorLast=mirrorPoint=null;mirrorTravel=0;mirrorExtra=false;allyModel=null;
+        sounds.clear();illusions.clear();model=null;
+        flickerStrength=0; silenceUntil=mirrorUntil=flickerUntil=mirrorDue=0;mirrorLast=mirrorPoint=null;mirrorTravel=0;mirrorExtra=false;allyModel=null;
     }
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) { clear();level=null;player=null; }
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
@@ -156,12 +172,7 @@ public final class HorrorClient {
             }
             if(mirrorDue!=0 && tick>=mirrorDue) {
                 mirrorDue=0;
-                if(mirrorPoint!=null && ClientHorrorConfig.VOLUME.get()>0) {
-                    var snd=new SimpleSoundInstance(new ResourceLocation(Leshy.MOD_ID,"creature_step"),SoundSource.AMBIENT,
-                            ClientHorrorConfig.VOLUME.get().floatValue()*.55F,.93F,RandomSource.create(),false,0,SoundInstance.Attenuation.LINEAR,mirrorPoint.x,mirrorPoint.y,mirrorPoint.z,false);
-                    while(sounds.size()>=4) mc.getSoundManager().stop(sounds.removeFirst().sound());
-                    sounds.addLast(new Playing(snd,CueKind.MIRROR,tick+12));mc.getSoundManager().play(snd);
-                }
+                if(mirrorPoint!=null) play(mc,CueKind.MIRROR,mirrorPoint,.72F);
             }
         } else { mirrorDue=0;mirrorLast=null;mirrorExtra=false; }
 
@@ -174,11 +185,10 @@ public final class HorrorClient {
             if(i.focus>=(i.kind==CueKind.PERIPHERAL?1:10)) it.remove();
         }
         if(illusions.isEmpty()) { model=null;allyModel=null; }
-        if(!ClientHorrorConfig.JUMPSCARE.get()) stingUntil=0;
         for(var it=sounds.iterator();it.hasNext();) {
             var s=it.next();
             if(tick>=s.until() || !ClientHorrorConfig.AUDIO.get() || ClientHorrorConfig.VOLUME.get()==0
-                    || (s.kind()==CueKind.STING && !ClientHorrorConfig.JUMPSCARE.get()) || (s.kind()==CueKind.MIRROR && !ClientHorrorConfig.MIRROR.get())) { mc.getSoundManager().stop(s.sound());it.remove(); }
+                    || (s.kind()==CueKind.MIRROR && !ClientHorrorConfig.MIRROR.get())) { mc.getSoundManager().stop(s.sound());it.remove(); }
         }
     }
     @SubscribeEvent public static void renderWorld(RenderLevelStageEvent event) {
@@ -205,28 +215,5 @@ public final class HorrorClient {
             } finally { pose.popPose(); }
         }
         buffers.endBatch(type);
-    }
-    @SubscribeEvent public static void renderGui(RenderGuiEvent.Post event) {
-        Minecraft mc=Minecraft.getInstance();if(mc.level!=level || mc.player!=player || !ready(mc) || mc.screen!=null) return;
-        int w=event.getWindow().getGuiScaledWidth(),h=event.getWindow().getGuiScaledHeight();
-        float visual=ClientHorrorConfig.VISUAL_STRENGTH.get().floatValue();
-        var g=event.getGuiGraphics();
-        if(ClientHorrorConfig.VIGNETTE.get() && tick<pressureUntil) {
-            float fade=Math.min(1F,Math.max(0F,(pressureUntil-tick-event.getPartialTick())/12F));
-            int a=(int)(110*visual*pressureStrength*fade);int color=a<<24;
-            int band=Math.max(1,h/5),side=Math.max(1,w/10);
-            g.fillGradient(0,0,w,band,color,0);g.fillGradient(0,h-band,w,h,0,color);
-            // Horizontal gradient using narrow alpha strips; no GL state or full-screen flash.
-            for(int i=0;i<8;i++){int c=((int)(a*(8-i)/8.0))<<24;int x0=side*i/8,x1=side*(i+1)/8;
-                g.fill(x0,band,x1,h-band,c);g.fill(w-x1,band,w-x0,h-band,c);}
-        }
-        if(ClientHorrorConfig.JUMPSCARE.get() && tick<stingUntil && visual>0) {
-            float fade=Math.min(1F,Math.max(0F,(stingUntil-tick-event.getPartialTick())/8F));
-            float alpha=visual*stingStrength*fade;int size=Math.max(1,(int)(Math.min(w,h)*0.82));
-            RenderSystem.enableBlend(); RenderSystem.defaultBlendFunc();
-            g.setColor(1,1,1,alpha);
-            try {g.blit(FACE,(w-size)/2,(h-size)/2,size,size,0F,0F,128,128,128,128);}
-            finally {g.setColor(1,1,1,1);RenderSystem.disableBlend();}
-        }
     }
 }

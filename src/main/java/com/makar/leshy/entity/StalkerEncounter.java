@@ -5,6 +5,7 @@ import com.makar.leshy.ai.UtilityBrain;
 import com.makar.leshy.ai.CombatPolicy;
 import com.makar.leshy.ai.CombatPolicy.Attack;
 import com.makar.leshy.ai.PredatorSenses;
+import com.makar.leshy.ai.PursuitPolicy;
 import com.makar.leshy.ai.ParanormalBudget;
 import com.makar.leshy.horror.CueKind;
 import java.util.EnumSet;
@@ -43,6 +44,9 @@ public final class StalkerEncounter {
     private final boolean adaptive;
     private final long started;
     private long nextDecision, lastDecision, chaseTicks, commitUntil;
+    private long pursuitStarted=-1;
+    public boolean pursuitActive() {return pursuitStarted>=0 && state!=StalkerState.RETREATING;}
+    private boolean chaseBudgetLeft() {return chaseTicks<HorrorConfig.CHASE_SECONDS.get()*20L;}
     private boolean revealed, lastVisible=true;
     private double followRadius=14, flankAngle;
     private int routeFailures;
@@ -55,21 +59,22 @@ public final class StalkerEncounter {
     private UUID provoker;
     private long retaliationUntil, retaliationLock;
     private final PursuitTraversal traversal;
+    private final PursuitNavigator pursuit;
     private Attack attack, previousAttack;
     private UUID attackTarget;
     private int strikeIndex, attacks, hits, detours;
-    private long burstUntil, nextBurst, nextFlank, nextRecovery, nextAlternativePath;
+    private long burstUntil, nextBurst, nextRecovery, nextAlternativePath;
     private BlockPos routeGoal;
     private long routeValidatedAt;
     private int routeSearches, routeReuses;
     private boolean runningBurst() {return HorrorConfig.ADVANCED_COMBAT.get() && lastTick<burstUntil && resistance.lightLevel()<.25 && resistance.pressureLevel()<.45;}
     private double chaseSpeed() { return CombatPolicy.speed(HorrorConfig.CHASE_SPEED.get()*HorrorConfig.PURSUIT_BOOST.get(),1,HorrorConfig.BURST_FACTOR.get(),runningBurst()); }
-    public String combatStatus() { return "attack="+attack+" previous="+previousAttack+" attempts="+attacks+" hits="+hits+" burst="+runningBurst()+" detours="+detours+" pathSearches="+routeSearches+" pathReuses="+routeReuses+" "+traversal.status()+" "+intelligenceStatus(); }
+    public String combatStatus() { return "attack="+attack+" previous="+previousAttack+" attempts="+attacks+" hits="+hits+" burst="+runningBurst()+" detours="+detours+" pathSearches="+routeSearches+" pathReuses="+routeReuses+" "+pursuit.status()+" "+traversal.status()+" "+intelligenceStatus(); }
     public boolean phased() { return paranormalAction==Intent.PHASE || paranormalAction==Intent.SHIFT; }
     public String paranormalStatus(long now) { return paranormal.status(now)+" active="+paranormalAction+" phased="+phased(); }
 
     private StalkerState state = StalkerState.OBSERVING;
-    private long entered, chaseDeadline, nextPath, nextAttack, lastProgress;
+    private long entered, nextPath, nextAttack, lastProgress;
     private Vec3 progressPosition;
     private String ending = "";
     private int failedPaths;
@@ -85,6 +90,7 @@ public final class StalkerEncounter {
         pursued.add(targetId); nextSwitch=now+HorrorConfig.SWITCH_SECONDS.get()*20L; lastDecision=now; nextDecision=now+decisionDelay();
         this.resistance = new com.makar.leshy.resistance.EncounterResistance(director,mob,level,director.flashier()); entered = now; lastProgress = now; progressPosition = mob.position();
         traversal=new PursuitTraversal(director,mob,level);
+        pursuit=new PursuitNavigator(director,mob,level,traversal);
         mob.syncVisualState(state);
         if(debug && hunt) { brain.commit(Intent.REVEAL); enter(StalkerState.MANIFESTING,now); }
     }
@@ -142,14 +148,14 @@ public final class StalkerEncounter {
     public boolean spawn() { return level.addFreshEntity(mob); }
     public void discard() {
         if(discarded)return;
-        discarded=true;cancelParanormal();traversal.cancel();mob.getNavigation().stop();mob.discard();
+        discarded=true;cancelParanormal();pursuit.reset();traversal.cancel();mob.getNavigation().stop();mob.discard();
     }
     public String status() { return state + " target=" + targetId + " pos=" + mob.blockPosition().toShortString() + " | " + resistance.status()+" | "+brain.profile()+"/"+brain.intent(); }
     public boolean debug() { return debug; }
-    public String intelligenceStatus() { return brain.status()+" adaptive="+adaptive+" chaseTicks="+chaseTicks+" debug="+debug+" retaliationTicks="+Math.max(0,retaliationUntil-lastTick)+" pathFailures="+routeFailures; }
+    public String intelligenceStatus() { return brain.status()+" adaptive="+adaptive+" chaseTicks="+chaseTicks+" debug="+debug+" retaliationTicks="+Math.max(0,retaliationUntil-lastTick)+" pathFailures="+routeFailures+" pursuit="+pursuitActive(); }
     public String memoryStatus(long now) { return senses.status(targetId,now)+" switches="+switches+" searchStep="+searchStep+" waypoint="+(tacticPoint==null?"-":BlockPos.containing(tacticPoint).toShortString()); }
     public void noise(ServerPlayer p,Vec3 origin,double radius,long now,String source) {
-        if(adaptive && state!=StalkerState.RETREATING) senses.noise(p,origin,radius,now,source);
+        if(adaptive && !pursuitActive() && state!=StalkerState.RETREATING) senses.noise(p,origin,radius,now,source);
     }
     public void forget(UUID id) { senses.forget(id); }
     public boolean banished() { return resistance.banished(); }
@@ -167,11 +173,12 @@ public final class StalkerEncounter {
     public String ending() { return ending; }
     private boolean finish(String reason) { ending = reason; discard(); return false; }
     private void enter(StalkerState next, long now) {
-        cancelParanormal(); traversal.cancel();
+        cancelParanormal(); pursuit.reset(); traversal.cancel();
         if(next!=StalkerState.WINDUP) {attack=null;attackTarget=null;strikeIndex=0;}
         if(next!=StalkerState.CHASING && next!=StalkerState.WINDUP) burstUntil=0;
         mob.syncCombat(attack,0);
-        if (next==StalkerState.OBSERVING || next==StalkerState.FOLLOWING) revealed=false;
+        if((next==StalkerState.MANIFESTING || next==StalkerState.CHASING) && pursuitStarted<0) pursuitStarted=now;
+        if ((next==StalkerState.OBSERVING || next==StalkerState.FOLLOWING) && pursuitStarted<0) revealed=false;
         state = next; tacticPoint=null; ambushArrived=false; mob.syncVisualState(next); entered = now; nextPath = now; failedPaths = 0;
         lastProgress = now; progressPosition = mob.position(); nextRecovery=now+50; routeGoal=null; mob.getNavigation().stop();
     }
@@ -195,7 +202,7 @@ public final class StalkerEncounter {
         // Preserve suppression and chase budget; no free hit or restart of an existing windup.
         if(state!=StalkerState.WINDUP && state!=StalkerState.CHASING) {
             revealed=true; everRevealed=true; brain.commit(Intent.CHASE); enter(StalkerState.CHASING,now);
-            nextAttack=Math.max(nextAttack,now+12); chaseDeadline=now+HorrorConfig.CHASE_SECONDS.get()*20L;
+            nextAttack=Math.max(nextAttack,now+12);
         }
         commitUntil=Math.max(commitUntil,Math.min(retaliationUntil,now+160));
     }
@@ -204,10 +211,7 @@ public final class StalkerEncounter {
         return Math.min(a,b)+random.nextInt(Math.abs(a-b)+1);
     }
     private void decide(ServerPlayer target,long now,double distance,PredatorSenses.Contact contact) {
-        // A live chase is a commitment, not an idle lottery. Light/fire may force a tactical change.
-        if(state==StalkerState.CHASING && lastVisible && permitsHunt() && distance<32
-                && resistance.lightLevel()<.55 && resistance.pressureLevel()<.70) return;
-        if(state==StalkerState.CHASING && lastVisible && lastTick<retaliationUntil && !resistance.interruptsAttack()) return;
+        if(pursuitActive()) return;
         if(traversal.active() || now<nextDecision || now<commitUntil || state==StalkerState.RETREATING || state==StalkerState.WINDUP || state==StalkerState.MANIFESTING) return;
         if(brain.intent()==Intent.AMBUSH && ambushArrived && now<ambushUntil && resistance.pressureLevel()<.5) return;
         nextDecision=now+decisionDelay();
@@ -333,7 +337,7 @@ public final class StalkerEncounter {
         respondToHit(now);
         target=level.getServer().getPlayerList().getPlayer(targetId);
         if(target==null || !director.validEncounterTarget(target)) return finish("target unavailable/protected");
-        if(adaptive && state!=StalkerState.RETREATING) {
+        if(adaptive && !pursuitActive() && state!=StalkerState.RETREATING) {
             senses.sample(now,targetId);
             lastVisible=senses.visible(targetId);
             // At melee range do not wait for the next five-tick sensor batch.
@@ -346,13 +350,14 @@ public final class StalkerEncounter {
             }
         }
         PredatorSenses.Contact contact=adaptive?senses.contact(targetId):null;
-        Vec3 known=adaptive?(contact==null?null:contact.point()):target.position();
+        Vec3 known=!adaptive || pursuitActive()?target.position():(contact==null?null:contact.point());
         double distance=known==null?64:mob.position().distanceTo(known);
-        if(!adaptive && distance>72) return finish("target too far");
-        if(adaptive && state!=StalkerState.RETREATING) {
+        if(state!=StalkerState.RETREATING && (pursuitActive() || !adaptive)
+                && PursuitPolicy.escaped(mob.distanceToSqr(target),HorrorConfig.ESCAPE_DISTANCE.get())) return finish("target escaped far away");
+        if(adaptive && !pursuitActive() && state!=StalkerState.RETREATING) {
             if(lastVisible) lostSince=-1;
             else if(lostSince<0) lostSince=now;
-            if(known==null || (!lastVisible && now-lostSince>=HorrorConfig.SEARCH_SECONDS.get()*20L)) retreat(now,"lost trail");
+            if(known==null || PursuitPolicy.lossExpired(lastVisible,lostSince,now,HorrorConfig.SEARCH_SECONDS.get())) retreat(now,"lost trail");
         }
         if (state != StalkerState.RETREATING) {
             if (resistance.enabled()) {
@@ -364,13 +369,17 @@ public final class StalkerEncounter {
         }
         if (state == StalkerState.CHASING || state == StalkerState.WINDUP) {
             chaseTicks++;
-            if (chaseTicks>=HorrorConfig.CHASE_SECONDS.get()*20L || (!adaptive && now>=chaseDeadline)) retreat(now,"chase timeout");
+            if (!chaseBudgetLeft()) retreat(now,"chase timeout");
         }
-        if(adaptive && state!=StalkerState.RETREATING && now-started>=HorrorConfig.AI_ENCOUNTER_LIMIT.get()*20L) retreat(now,"encounter timeout");
+        if(adaptive && state!=StalkerState.RETREATING) {
+            if(!pursuitActive() && now-started>=HorrorConfig.AI_ENCOUNTER_LIMIT.get()*20L) retreat(now,"encounter timeout");
+            else if(pursuitActive() && (!permitsHunt() || PursuitPolicy.totalExpired(pursuitStarted,now,HorrorConfig.CHASE_SECONDS.get(),HorrorConfig.HIDE_SEARCH_SECONDS.get()))) retreat(now,"hunt phase/total timeout");
+        }
+        if(adaptive && pursuitActive() && chaseBudgetLeft() && permitsHunt()
+                && (state==StalkerState.FOLLOWING || state==StalkerState.OBSERVING)
+                && !traversal.active() && now>=commitUntil)
+            applyIntent(Intent.CHASE,now);
         if(paranormalAction!=null && tickParanormal(now,known)) return true;
-        // Give the last seen route time to pass doors/ledges before switching to search.
-        if(adaptive && state==StalkerState.CHASING && !lastVisible && now>=commitUntil && now>=retaliationUntil
-                && !traversal.active() && lostSince>=0 && now-lostSince>=120) applyIntent(Intent.SEARCH,now);
         if(adaptive && state!=StalkerState.RETREATING && state!=StalkerState.WINDUP && state!=StalkerState.MANIFESTING
                 && state!=StalkerState.CHASING && lastVisible && distance<5 && permitsHunt()
                 && !resistance.interruptsAttack() && now>=nextAttack && chaseTicks<HorrorConfig.CHASE_SECONDS.get()*20L) {
@@ -379,7 +388,7 @@ public final class StalkerEncounter {
         if(adaptive) decide(target,now,distance,contact);
         if(paranormalAction!=null) return true; // new ability owns this tick
         if (state != StalkerState.RETREATING) {
-            if(!adaptive) mob.getLookControl().setLookAt(target,30F,30F);
+            if(!adaptive || pursuitActive()) mob.getLookControl().setLookAt(target,30F,30F);
             else if(known!=null && (lastVisible || state==StalkerState.WINDUP || now>=nextLook)) {
                 Vec3 look=known.add(0,1.3,0);
                 if(!lastVisible && state!=StalkerState.WINDUP) {
@@ -395,10 +404,11 @@ public final class StalkerEncounter {
                 if (!adaptive && elapsed >= HorrorConfig.OBSERVE_SECONDS.get()*20L) enter(StalkerState.FOLLOWING, now);
             }
             case FOLLOWING -> {
-                if(known!=null && !resistance.interruptsAttack() && resistance.lightLevel()<.55) {
-                    if(traversal.tickJump(now) || traversal.climb(known)) {lastProgress=now;mob.syncCombat(null,traversal.motion());break;}
-                    if(traversal.openDoor(known,now)) nextPath=now;
-                    if(failedPaths>=2 && now>=nextRecovery && traversal.jump(known,now)) {nextRecovery=now+25;mob.syncCombat(null,traversal.motion());break;}
+                Vec3 localGoal=tacticPoint!=null?tacticPoint:known;
+                if(localGoal!=null && !resistance.interruptsAttack() && resistance.lightLevel()<.55) {
+                    if(traversal.tickJump(now) || traversal.climb(localGoal)) {lastProgress=now;mob.syncCombat(null,traversal.motion());break;}
+                    if(traversal.openDoor(localGoal,now)) nextPath=now;
+                    if(failedPaths>=2 && now>=nextRecovery && traversal.jump(localGoal,now)) {nextRecovery=now+25;mob.syncCombat(null,traversal.motion());break;}
                 } else traversal.cancel();
                 mob.syncCombat(null,0);
                 if(adaptive && (brain.intent()==Intent.SEARCH || brain.intent()==Intent.AMBUSH || brain.intent()==Intent.INTERCEPT)) {
@@ -415,77 +425,45 @@ public final class StalkerEncounter {
                     Vec3 point=known.add(Math.cos(angle)*followRadius,0,Math.sin(angle)*followRadius);
                     if (!move(BlockPos.containing(point), HorrorConfig.WALK_SPEED.get(), false)) { failedPaths++;routeFailures++; }
                     else { failedPaths=0;routeFailures=0; }
-                    if (failedPaths >= (adaptive?6:4)) retreat(now, "no follow route");
+                    if (failedPaths >= (adaptive?6:4)) {
+                        if(adaptive && pursuitActive()) {failedPaths=0;nextDecision=now;}
+                        else retreat(now,"no follow route");
+                    }
                     else if(adaptive && routeFailures>=4) nextDecision=now;
                 } else if ((!adaptive || (brain.intent()!=Intent.REPOSITION && lastVisible)) && Math.abs(distance-followRadius)<=4) mob.getNavigation().stop();
             }
             case MANIFESTING -> {
                 if (!permitsHunt()) retreat(now, "hunt phase ended");
-                else if(adaptive && !lastVisible && !debug && elapsed>=HorrorConfig.MANIFEST_SECONDS.get()*20L) applyIntent(Intent.SEARCH,now);
                 else if (elapsed >= HorrorConfig.MANIFEST_SECONDS.get()*20L) {
                     revealed=true; everRevealed=true; brain.commit(Intent.CHASE);
-                    enter(StalkerState.CHASING, now); chaseDeadline = now + HorrorConfig.CHASE_SECONDS.get()*20L;
+                    enter(StalkerState.CHASING, now);
                     commitUntil=now+60;
                 }
             }
             case CHASING -> {
                 if (!permitsHunt()) { retreat(now, "hunt phase ended"); break; }
-                boolean clear=sees(target);
                 boolean advanced=HorrorConfig.ADVANCED_COMBAT.get();
                 double liveDistance=mob.distanceTo(target);
-                if(advanced && clear && (!adaptive || lastVisible) && now>=nextBurst && liveDistance>5 && liveDistance<22
-                        && resistance.lightLevel()<.20 && resistance.pressureLevel()<.35 && mob.onGround()) {
+                boolean near=liveDistance<=(advanced?Attack.LUNGE.startRange:Attack.SLASH.startRange);
+                boolean canBurst=advanced && now>=nextBurst && liveDistance>5 && liveDistance<22
+                        && resistance.lightLevel()<.20 && resistance.pressureLevel()<.35 && mob.onGround();
+                boolean checkBurst=runningBurst() && now%5==0;
+                boolean clear=(near || canBurst || checkBurst) && liveDistance<=22 && sees(target);
+                if(canBurst && clear) {
                     burstUntil=now+HorrorConfig.BURST_TICKS.get();nextBurst=now+HorrorConfig.BURST_COOLDOWN.get();
                 }
-                if(!clear || resistance.lightLevel()>=.25 || resistance.pressureLevel()>=.45) burstUntil=0;
-                if(known!=null && advanced && resistance.lightLevel()<.55 && !resistance.interruptsAttack()) {
-                    if(traversal.tickJump(now) || (!(mob.isInWater() && clear && liveDistance<=3.0 && now>=nextAttack) && traversal.climb(known))) {
-                        if(mob.position().distanceToSqr(progressPosition)>=.36){progressPosition=mob.position();lastProgress=now;}
-                        mob.syncCombat(null,traversal.motion());break;
-                    }
-                } else traversal.cancel();
-                if(known!=null && traversal.openDoor(known,now)) nextPath=now;
-                if(now>=nextAttack && clear && !resistance.interruptsAttack() && director.validEncounterTarget(target)) {
+                if((near || checkBurst) && !clear || resistance.lightLevel()>=.25 || resistance.pressureLevel()>=.45) burstUntil=0;
+                if(traversal.tickJump(now)) {mob.syncCombat(null,traversal.motion());break;}
+                if(now>=nextAttack && near && clear && !resistance.interruptsAttack()
+                        && !pursuit.traversing() && director.validEncounterTarget(target)) {
                     Attack chosen=advanced?CombatPolicy.choose(liveDistance,mob.onGround() && resistance.lightLevel()<.35,
                             now<retaliationUntil,visibleGroup(target),previousAttack,random):Attack.SLASH;
                     if(CombatPolicy.canStart(chosen,liveDistance,true,false,mob.onGround()) && startAttack(chosen,target,now,false)) break;
                 }
-                if (now >= nextPath) {
-                    nextPath = now + 8;
-                    if(clear && liveDistance<2.0) {mob.getNavigation().stop();break;}
-                    boolean routed=false;
-                    if(known!=null) {
-                        // Prefer a short lateral path under strong illumination rather than walking straight down the beam.
-                        if(advanced && lastVisible && resistance.lightLevel()>=.35 && now>=nextFlank && liveDistance>4) {
-                            nextFlank=now+40;
-                            Vec3 delta=known.subtract(mob.position());Vec3 side=new Vec3(-delta.z,0,delta.x).normalize().scale(random.nextBoolean()?4:-4);
-                            routed=move(BlockPos.containing(mob.position().add(side).add(delta.normalize().scale(2))),chaseSpeed(),false);
-                            if(routed){detours++;nextPath=now+20;}
-                        }
-                        if(!routed) routed=move(BlockPos.containing(known),chaseSpeed(),true);
-                        if(advanced && (!routed || now-lastProgress>24) && failedPaths>=1) {
-                            BlockPos ladder=traversal.ladderNear(known);
-                            if(ladder!=null && !routed) routed=move(ladder,chaseSpeed(),true);
-                            if(!routed && resistance.lightLevel()<.25 && !resistance.interruptsAttack() && traversal.jump(known,now)) {mob.syncCombat(null,traversal.motion());break;}
-                        }
-                    }
-                    if (!routed) { failedPaths++;routeFailures++; }
-                    else { failedPaths=0;routeFailures=Math.max(0,routeFailures-1); }
-                    if (failedPaths>=12 && !clear) {if(adaptive && contact!=null) applyIntent(Intent.SEARCH,now);else retreat(now,"no chase route");break;}
-                }
-                if (mob.position().distanceToSqr(progressPosition)>=.36) {progressPosition=mob.position();lastProgress=now;}
-                if (distance>3 && now-lastProgress>50 && now>=nextRecovery && known!=null && advanced && resistance.lightLevel()<.25) {
-                    nextRecovery=now+25;
-                    if(traversal.jump(known,now)) {lastProgress=now;mob.syncCombat(null,traversal.motion());break;}
-                    // Do not keep refreshing the same stuck vanilla route forever.
-                    mob.getNavigation().stop();nextPath=now;routeFailures++;
-                    // Select one intermediate point to escape a dead-end; do not fight the new path every tick.
-                    Vec3 delta=known.subtract(mob.position());Vec3 side=new Vec3(-delta.z,0,delta.x).normalize().scale(random.nextBoolean()?3:-3);
-                    if(move(BlockPos.containing(mob.position().add(side).add(delta.normalize().scale(1.5))),chaseSpeed(),false)) {detours++;nextPath=now+20;}
-                    if(now-lastProgress>180 && !clear) {if(adaptive && contact!=null) applyIntent(Intent.SEARCH,now);else retreat(now,"stuck");}
-                    else if(now-lastProgress>180) {lastProgress=now;failedPaths=Math.max(2,failedPaths);}
-                }
-                mob.syncCombat(null,runningBurst()?1:0);
+                if (!clear || liveDistance>=1.8 || pursuit.traversing())
+                    pursuit.tick(target.position(),chaseSpeed()*resistance.speedMultiplier(),now);
+                else pursuit.reset();
+                mob.syncCombat(null,pursuit.motion()!=0?pursuit.motion():runningBurst()?1:0);
             }
             case WINDUP -> {
                 if(!permitsHunt()) {retreat(now,"hunt phase ended");break;}
@@ -541,7 +519,7 @@ public final class StalkerEncounter {
     private boolean visibleGroup(ServerPlayer target) {
         double radius=HorrorConfig.GROUP_RADIUS.get();
         for(ServerPlayer p:level.players()) if(p!=target && director.validEncounterTarget(p)
-                && p.distanceToSqr(target)<=radius*radius && senses.visible(p.getUUID())) return true;
+                && p.distanceToSqr(target)<=radius*radius && senses.see(p)) return true;
         return false;
     }
     private boolean startAttack(Attack chosen,ServerPlayer target,long now,boolean manual) {
@@ -556,7 +534,7 @@ public final class StalkerEncounter {
                 || chaseTicks>=HorrorConfig.CHASE_SECONDS.get()*20L) return "Rejected: requires a live OP hunt with remaining chase budget";
         ServerPlayer target=level.getServer().getPlayerList().getPlayer(targetId);
         if(target==null || !director.validEncounterTarget(target) || !CombatPolicy.canStart(chosen,mob.distanceTo(target),sees(target),resistance.interruptsAttack(),mob.onGround())) return "Rejected: target out of reach, obstructed or suppression active";
-        if(state!=StalkerState.CHASING) {revealed=true;everRevealed=true;brain.commit(Intent.CHASE);enter(StalkerState.CHASING,now);chaseDeadline=now+HorrorConfig.CHASE_SECONDS.get()*20L;}
+        if(state!=StalkerState.CHASING) {revealed=true;everRevealed=true;brain.commit(Intent.CHASE);enter(StalkerState.CHASING,now);}
         return startAttack(chosen,target,now,true)?"OP attack: "+chosen:"Rejected: attack unavailable";
     }
     public String debugMovement(boolean jump,long now) {
@@ -567,27 +545,25 @@ public final class StalkerEncounter {
         ServerPlayer target=level.getServer().getPlayerList().getPlayer(targetId);
         if(target==null || !director.validEncounterTarget(target))return "Rejected: target unavailable/protected";
         if(jump) {
-            var contact=senses.contact(targetId);
-            Vec3 known=sees(target)?target.position():contact==null?null:contact.point();
-            if(known==null || !traversal.jump(known,now,true))return "Rejected: no safe jump landing/corridor or not grounded";
+            if(!traversal.jump(target.position(),now,true))return "Rejected: no safe jump landing/corridor or not grounded";
+            pursuit.reset();
             mob.syncCombat(null,traversal.motion());return "OP jump: "+traversal.status();
         }
         if(!sees(target) || !mob.onGround())return "Rejected: no line of sight or not grounded";
         burstUntil=now+HorrorConfig.BURST_TICKS.get();nextBurst=now+HorrorConfig.BURST_COOLDOWN.get();
         mob.syncCombat(null,1);return "OP burst: "+combatStatus();
     }
-    public String traversalStatus() {return traversal.status();}
+    public String traversalStatus() {return traversal.status()+" "+pursuit.status();}
     public String debugTraversal(String action,long now) {
         if(!debug || state!=StalkerState.CHASING || !director.canTickStalker(mob) || !permitsHunt()
                 || resistance.interruptsAttack() || resistance.repelled() || resistance.lightLevel()>=.25
                 || chaseTicks>=HorrorConfig.CHASE_SECONDS.get()*20L) return "Rejected: requires a live unsuppressed OP chase";
         ServerPlayer target=level.getServer().getPlayerList().getPlayer(targetId);
         if(target==null || !director.validEncounterTarget(target))return "Rejected: target unavailable/protected";
-        var clue=senses.contact(targetId);
-        Vec3 known=sees(target)?target.position():clue==null?null:clue.point();
-        if(known==null)return "Rejected: no known target position";
+        Vec3 known=target.position();
         boolean ok=action.equals("door")?traversal.openDoor(known,now,true):action.equals("swim")?mob.isInWater()&&traversal.climb(known):traversal.tryMove(known,now,true,action);
         if(!ok)return "Rejected: no valid physical obstacle/route, feature disabled or already traversing";
+        pursuit.reset();
         mob.syncCombat(null,traversal.motion());return "OP traversal: "+action+" | "+traversal.status();
     }
     private static boolean isParanormal(Intent i) {
@@ -705,7 +681,12 @@ public final class StalkerEncounter {
     private void tacticalMove(PredatorSenses.Contact contact,long now) {
         if(contact==null) { retreat(now,"no remembered clue");return; }
         Intent intent=brain.intent();
-        if(intent==Intent.SEARCH && lastVisible && now>=commitUntil) { applyIntent(Intent.SHADOW,now);nextDecision=now;return; }
+        if(intent==Intent.SEARCH && lastVisible && now>=commitUntil) {
+            if(pursuitActive()) {
+                if(chaseBudgetLeft() && permitsHunt() && !resistance.interruptsAttack() && resistance.lightLevel()<.55) applyIntent(Intent.CHASE,now);
+            } else {applyIntent(Intent.SHADOW,now);nextDecision=now;}
+            return;
+        }
         if(intent==Intent.AMBUSH && ambushArrived) {
             mob.getNavigation().stop();
             if(lastVisible && mob.position().distanceTo(contact.point())<9 && permitsHunt() && chaseTicks<HorrorConfig.CHASE_SECONDS.get()*20L && !resistance.interruptsAttack()) {
@@ -748,7 +729,9 @@ public final class StalkerEncounter {
         }
         if(candidate!=null && move(candidate,HorrorConfig.WALK_SPEED.get(),false)) {
             tacticPoint=Vec3.atBottomCenterOf(candidate);failedPaths=0;routeFailures=0;lastProgress=now;progressPosition=mob.position();
-        } else { failedPaths++;routeFailures++; }
+        } else {
+            failedPaths++;routeFailures++;
+        }
         if(failedPaths>=6) {
             if(intent!=Intent.SEARCH) applyIntent(Intent.SEARCH,now);
             else retreat(now,"search routes exhausted");
@@ -774,7 +757,7 @@ public final class StalkerEncounter {
         mob.configureTraversalNavigation();
         var nav=mob.getNavigation();BlockPos from=mob.blockPosition();
         if(!permittedNode(dest) || from.distSqr(dest)>64*64) {nav.stop();return false;}
-        boolean pursuit=state==StalkerState.CHASING || state==StalkerState.WINDUP;
+        boolean pursuit=state==StalkerState.WINDUP;
         Path old=nav.getPath();
         double actualSpeed=state==StalkerState.RETREATING?speed:speed*resistance.speedMultiplier();
         // Reuse a progressing route only for a nearby goal; revalidate after a bounded interval.

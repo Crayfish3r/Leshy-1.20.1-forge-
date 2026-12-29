@@ -7,12 +7,12 @@ import os
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / 'src/main/java/com/makar/leshy'
-CLASSES = ('ai/CombatPolicy.java', 'ai/TraversalGeometry.java', 'ai/StabilityPolicy.java',
+CLASSES = ('ai/CombatPolicy.java', 'ai/TraversalGeometry.java', 'ai/StabilityPolicy.java', 'ai/PursuitPolicy.java',
            'ai/UtilityBrain.java', 'ai/ParanormalBudget.java', 'director/DirectorPolicy.java',
            'director/NightPhase.java', 'director/NightmarePolicy.java', 'director/PlayerState.java',
            'horror/CueKind.java', 'horror/CuePolicy.java', 'horror/ParanoiaPolicy.java',
            'resistance/ResistanceMeter.java', 'resistance/BeamGeometry.java')
-TESTS = ('CombatSelfTest', 'TraversalSelfTest', 'ParanoiaSelfTest', 'NightmareSelfTest', 'StabilitySelfTest')
+TESTS = ('CombatSelfTest', 'TraversalSelfTest', 'ParanoiaSelfTest', 'NightmareSelfTest', 'StabilitySelfTest', 'PursuitSelfTest')
 
 def java_tool(name):
     home = os.environ.get('JAVA_HOME')

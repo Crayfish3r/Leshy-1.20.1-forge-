@@ -9,12 +9,14 @@ public final class HorrorConfig {
             EVENT_INTERVAL_MIN, EVENT_INTERVAL_MAX, MAX_HUNTS, MAX_EVENTS;
     public static final ForgeConfigSpec.DoubleValue QUIET_CHANCE, SEVERE_CHANCE, HUNT_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue STALKER_ENABLED;
+    public static final ForgeConfigSpec.IntValue HIDE_SEARCH_SECONDS, ESCAPE_DISTANCE;
+    public static final ForgeConfigSpec.BooleanValue CRAWL_ENABLED, TRAPDOORS_ENABLED, IRON_PASSAGES_ENABLED;
     public static final ForgeConfigSpec.IntValue SPAWN_MIN, SPAWN_MAX, OBSERVE_SECONDS, FOLLOW_SECONDS,
             MANIFEST_SECONDS, CHASE_SECONDS, RETREAT_SECONDS, ENCOUNTER_COOLDOWN, SPAWN_ATTEMPTS;
     public static final ForgeConfigSpec.DoubleValue WALK_SPEED, CHASE_SPEED, MELEE_DAMAGE, RETREAT_DAMAGE;
-    public static final ForgeConfigSpec.BooleanValue PSYCHOLOGICAL_ENABLED, SILHOUETTES, JUMPSCARES;
-    public static final ForgeConfigSpec.IntValue CUE_COOLDOWN, PULSE_SECONDS, MAX_STINGS, STING_COOLDOWN;
-    public static final ForgeConfigSpec.DoubleValue SILHOUETTE_CHANCE, STING_DISTANCE;
+    public static final ForgeConfigSpec.BooleanValue PSYCHOLOGICAL_ENABLED, SILHOUETTES;
+    public static final ForgeConfigSpec.IntValue CUE_COOLDOWN;
+    public static final ForgeConfigSpec.DoubleValue SILHOUETTE_CHANCE;
     public static final ForgeConfigSpec.BooleanValue RESISTANCE_ENABLED, FLASHIER_ENABLED;
     public static final ForgeConfigSpec.IntValue BANISH_COOLDOWN;
     public static final ForgeConfigSpec.DoubleValue LIGHT_RATE, FIRE_RATE, RESISTANCE_DECAY, TEAM_MULTIPLIER,
@@ -71,7 +73,7 @@ public final class HorrorConfig {
         OBSERVE_SECONDS = b.defineInRange("observeSeconds", 12, 3, 60);
         FOLLOW_SECONDS = b.defineInRange("followSeconds", 30, 5, 120);
         MANIFEST_SECONDS = b.defineInRange("manifestSeconds", 3, 1, 10);
-        CHASE_SECONDS = b.defineInRange("chaseSeconds", 35, 5, 120);
+        CHASE_SECONDS = b.comment("Active pursuit budget; local search has its own timer.").defineInRange("pursuitSeconds", 120, 10, 180);
         RETREAT_SECONDS = b.defineInRange("retreatSeconds", 10, 2, 30);
         ENCOUNTER_COOLDOWN = b.defineInRange("globalCooldownSeconds", 90, 15, 600);
         WALK_SPEED = b.defineInRange("walkSpeedMultiplier", 0.75, 0.3, 1.5);
@@ -88,6 +90,8 @@ public final class HorrorConfig {
         HEARING_RANGE=b.defineInRange("hearingRangeBlocks",48,8,64);
         MEMORY_SECONDS=b.defineInRange("memorySeconds",28,5,90);
         SEARCH_SECONDS=b.defineInRange("searchSeconds",20,3,60);
+        HIDE_SEARCH_SECONDS=b.comment("Seconds searching after last confirmed sight during pursuit.").defineInRange("hideSearchSeconds",60,10,90);
+        ESCAPE_DISTANCE=b.comment("Distance used only to terminate a pursuit, never as a navigation clue.").defineInRange("escapeDistanceBlocks",72,40,128);
         SWITCH_SECONDS=b.defineInRange("targetSwitchCooldownSeconds",12,3,60);
         MAX_SWITCHES=b.defineInRange("maxTargetSwitchesPerEncounter",3,0,8);
         AMBUSH_SECONDS=b.defineInRange("ambushWaitSeconds",10,2,30);
@@ -106,13 +110,8 @@ public final class HorrorConfig {
         b.pop(); b.push("psychological");
         PSYCHOLOGICAL_ENABLED=b.define("enabled",true);
         SILHOUETTES=b.define("silhouettes",true);
-        JUMPSCARES=b.define("jumpscares",true);
         CUE_COOLDOWN=b.defineInRange("ambientCooldownSeconds",25,10,300);
-        PULSE_SECONDS=b.defineInRange("chasePulseSeconds",4,2,15);
-        MAX_STINGS=b.defineInRange("maxJumpscaresPerPlayerPerNight",1,0,5);
-        STING_COOLDOWN=b.defineInRange("jumpscareCooldownSeconds",120,30,600);
         SILHOUETTE_CHANCE=b.defineInRange("silhouetteChance",0.35,0.0,1.0);
-        STING_DISTANCE=b.defineInRange("jumpscareDistance",8.0,3.0,12.0);
         b.pop(); b.push("paranoia");
         PARANOIA_ENABLED=b.define("enabled",true);
         SILENCE=b.define("deadSilence",true);
@@ -138,7 +137,11 @@ public final class HorrorConfig {
         MANTLE_ENABLED=b.define("mantleObstacles",true);
         MANTLE_HEIGHT=b.defineInRange("mantleHeight",3,1,3);
         WALL_ENABLED=b.define("climbWalls",true);
-        WALL_HEIGHT=b.defineInRange("wallHeight",6,3,8);
+        WALL_HEIGHT=b.defineInRange("highWallHeight",12,3,16);
+        CRAWL_ENABLED=b.define("crawlOneBlockOpenings",true);
+        TRAPDOORS_ENABLED=b.define("openWoodenTrapdoors",true);
+        IRON_PASSAGES_ENABLED=b.comment("Allow Leshy to physically open vanilla iron doors and trapdoors. Respects the configured mob-griefing policy.")
+                .define("openIronDoorsAndTrapdoors",true);
         SWIM_ENABLED=b.define("swim",true);
         SWIM_SPEED=b.defineInRange("swimBlocksPerTick",.29,.10,.40);
         GAP_RANGE=b.defineInRange("maxJumpDistance",5,2,5);

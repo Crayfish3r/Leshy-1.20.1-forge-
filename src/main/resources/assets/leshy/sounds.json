@@ -2,152 +2,99 @@
   "footsteps": {
     "subtitle": "subtitles.leshy.footsteps",
     "sounds": [
-      {
-        "name": "leshy:footsteps_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:footsteps_02",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:footsteps_03",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:forest_steps_01", "attenuation_distance": 22 },
+      { "name": "leshy:forest_steps_02", "attenuation_distance": 22 }
     ]
   },
   "knock": {
     "subtitle": "subtitles.leshy.knock",
     "sounds": [
-      {
-        "name": "leshy:knock_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:knock_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:timber_knock_01", "attenuation_distance": 23 },
+      { "name": "leshy:timber_knock_02", "attenuation_distance": 23 }
     ]
   },
   "whisper": {
     "subtitle": "subtitles.leshy.whisper",
     "sounds": [
-      {
-        "name": "leshy:whisper_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:whisper_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:bark_whisper_01", "attenuation_distance": 19 },
+      { "name": "leshy:bark_whisper_02", "attenuation_distance": 19 }
     ]
   },
   "breath": {
     "subtitle": "subtitles.leshy.breath",
     "sounds": [
-      {
-        "name": "leshy:breath_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:breath_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:mask_breath_01", "attenuation_distance": 18 },
+      { "name": "leshy:mask_breath_02", "attenuation_distance": 18 }
     ]
   },
   "heartbeat": {
     "subtitle": "subtitles.leshy.heartbeat",
     "sounds": [
-      {
-        "name": "leshy:heartbeat_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:heartbeat_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:soft_pulse_01", "attenuation_distance": 16 },
+      { "name": "leshy:soft_pulse_02", "attenuation_distance": 16 }
     ]
   },
-  "sting": {
-    "subtitle": "subtitles.leshy.sting",
+  "creature_echo": {
+    "subtitle": "subtitles.leshy.creature_hunt",
     "sounds": [
-      {
-        "name": "leshy:sting_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:sting_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:hollow_groan_01", "attenuation_distance": 27 },
+      { "name": "leshy:root_roar_02", "attenuation_distance": 27 }
     ]
   },
   "creature_manifest": {
     "subtitle": "subtitles.leshy.creature_manifest",
     "sounds": [
-      {
-        "name": "leshy:creature_manifest_01",
-        "attenuation_distance": 32
-      },
-      {
-        "name": "leshy:creature_manifest_02",
-        "attenuation_distance": 32
-      }
+      { "name": "leshy:hollow_groan_01", "attenuation_distance": 30 }
     ]
   },
   "creature_hunt": {
     "subtitle": "subtitles.leshy.creature_hunt",
     "sounds": [
-      {
-        "name": "leshy:creature_hunt_01",
-        "attenuation_distance": 32
-      },
-      {
-        "name": "leshy:creature_hunt_02",
-        "attenuation_distance": 32
-      }
+      { "name": "leshy:root_roar_01", "attenuation_distance": 36 },
+      { "name": "leshy:root_roar_02", "attenuation_distance": 36 }
     ]
   },
   "creature_strike": {
     "subtitle": "subtitles.leshy.creature_strike",
     "sounds": [
-      {
-        "name": "leshy:creature_strike_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:creature_strike_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:wood_draw_01", "attenuation_distance": 20 }
     ]
   },
   "creature_retreat": {
     "subtitle": "subtitles.leshy.creature_retreat",
     "sounds": [
-      {
-        "name": "leshy:creature_retreat_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:creature_retreat_02",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:brush_retreat_01", "attenuation_distance": 20 }
     ]
   },
   "creature_step": {
     "subtitle": "subtitles.leshy.creature_step",
     "sounds": [
-      {
-        "name": "leshy:creature_step_01",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:creature_step_02",
-        "attenuation_distance": 24
-      },
-      {
-        "name": "leshy:creature_step_03",
-        "attenuation_distance": 24
-      }
+      { "name": "leshy:birch_step_01", "attenuation_distance": 20 },
+      { "name": "leshy:birch_step_02", "attenuation_distance": 20 },
+      { "name": "leshy:birch_step_03", "attenuation_distance": 20 }
+    ]
+  },
+  "creature_breath": {
+    "subtitle": "subtitles.leshy.creature_breath",
+    "sounds": [
+      { "name": "leshy:mask_breath_01", "attenuation_distance": 18 },
+      { "name": "leshy:mask_breath_02", "attenuation_distance": 18 }
+    ]
+  },
+  "creature_crawl": {
+    "subtitle": "subtitles.leshy.creature_crawl",
+    "sounds": [
+      { "name": "leshy:bark_crawl_01", "attenuation_distance": 14 },
+      { "name": "leshy:bark_crawl_02", "attenuation_distance": 14 },
+      { "name": "leshy:bark_crawl_03", "attenuation_distance": 14 }
+    ]
+  },
+  "creature_climb": {
+    "subtitle": "subtitles.leshy.creature_climb",
+    "sounds": [
+      { "name": "leshy:claw_grip_01", "attenuation_distance": 18 },
+      { "name": "leshy:claw_grip_02", "attenuation_distance": 18 },
+      { "name": "leshy:claw_grip_03", "attenuation_distance": 18 }
     ]
   }
 }

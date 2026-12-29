@@ -16,7 +16,7 @@ public class NightmareSelfTest {
             for(var beat:beats) for(int i=0;i<200;i++) {
                 int delay=NightmarePolicy.delay(rng,beat);
                 check(delay>=20*beat.minSeconds() && delay<=20*beat.maxSeconds(),"delay range");
-                check(beat.cues().stream().noneMatch(k->k==CueKind.CLEAR || k==CueKind.STING || k.creature()),"only atmospheric cues");
+                check(beat.cues().stream().noneMatch(k->k==CueKind.CLEAR || k.creature()),"only atmospheric cues");
                 var order=NightmarePolicy.order(rng,beat.cues(),List.of(beat.cues().get(0)));
                 check(new HashSet<>(order).equals(new HashSet<>(beat.cues())),"no lost options");
                 if(order.size()>1)check(order.get(order.size()-1)==beat.cues().get(0),"recent cue sorted last");

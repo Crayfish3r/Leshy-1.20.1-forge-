@@ -3,8 +3,8 @@ loaderVersion="[47,48)"
 license="All Rights Reserved"
 [[mods]]
 modId="leshy"
-version="0.5.7"
-displayName="LESHY — Polish & Stability"
+version="0.6.1"
+displayName="LESHY — No Safe Hiding"
 authors="makar"
 description="Server-authoritative night horror, stalking, resistance and personal psychological effects in Lesetsk."
 [[dependencies.leshy]]

@@ -2,6 +2,7 @@ package com.makar.leshy.entity;
 
 import com.makar.leshy.Leshy;
 import com.makar.leshy.ai.CombatPolicy;
+import net.minecraft.util.Mth;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.MoverType;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.Level;
 
 /** No autonomous target selector: the server encounter owns every move and attack. */
 public final class StalkerEntity extends PathfinderMob {
+    public static final int MOTION_BURST=1, MOTION_VAULT=2, MOTION_CLIMB=3, MOTION_SWIM=4, MOTION_CRAWL=5;
     private static final int CLOCK_MASK=(1<<29)-1;
     private static final EntityDataAccessor<Integer> VISUAL_PHASE=SynchedEntityData.defineId(StalkerEntity.class,EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> COMBAT_VISUAL=SynchedEntityData.defineId(StalkerEntity.class,EntityDataSerializers.INT);
@@ -37,7 +39,7 @@ public final class StalkerEntity extends PathfinderMob {
         int elapsed=(((int)level().getGameTime()&CLOCK_MASK)-(entityData.get(VISUAL_PHASE)>>>3))&CLOCK_MASK;
         return elapsed> CLOCK_MASK/2?0:Math.min(elapsed,1200);
     }
-    // Low 3 bits are attack+1; bits 3..5 encode motion (0 ground, 1 burst, 2 jump, 3 climb, 4 swim).
+    // Low 3 bits are attack+1; bits 3..5 encode motion, with 0 for ground movement.
     void syncCombat(CombatPolicy.Attack attack,int motion) {
         if(!level().isClientSide) entityData.set(COMBAT_VISUAL,(attack==null?0:attack.ordinal()+1)|(motion<<3));
     }
@@ -46,9 +48,43 @@ public final class StalkerEntity extends PathfinderMob {
         return id>=0 && id<CombatPolicy.Attack.values().length?CombatPolicy.Attack.values()[id]:null;
     }
     public int visualMotion() {return (entityData.get(COMBAT_VISUAL)>>>3)&7;}
+    private float oldCrawlDistance, crawlDistance, oldClimbDistance, climbDistance, oldClimbWeight, climbWeight;
+    public float visualCrawlDistance(float partialTick) {return Mth.lerp(partialTick,oldCrawlDistance,crawlDistance);}
+    public float visualClimbDistance(float partialTick) {return Mth.lerp(partialTick,oldClimbDistance,climbDistance);}
+    public float visualClimbWeight(float partialTick) {return Mth.lerp(partialTick,oldClimbWeight,climbWeight);}
+
+    private void updateVisualTravel(Vec3 displacement) {
+        oldCrawlDistance=crawlDistance;
+        oldClimbDistance=climbDistance;
+        oldClimbWeight=climbWeight;
+        // Interpolated positions reflect the executed movement, including vertical climbing with no walk swing.
+        // Ignore large corrections or a spatial shift when starting a new visual stride.
+        if(displacement.lengthSqr()<1) {
+            double horizontal=displacement.horizontalDistance();
+            if(crawling() || visualMotion()==MOTION_CRAWL) crawlDistance+=(float)horizontal;
+            if(visualMotion()==MOTION_CLIMB)
+                climbDistance+=(float)(Math.abs(displacement.y)>.018?displacement.y:horizontal*.6);
+        }
+        climbWeight=Mth.clamp(climbWeight+(visualMotion()==MOTION_CLIMB?.34F:-.30F),0,1);
+    }
+    private static final net.minecraft.world.entity.EntityDimensions CRAWL_SIZE=net.minecraft.world.entity.EntityDimensions.scalable(.65F,.80F);
+    @Override public net.minecraft.world.entity.EntityDimensions getDimensions(net.minecraft.world.entity.Pose pose) {
+        return pose==net.minecraft.world.entity.Pose.SWIMMING?CRAWL_SIZE:super.getDimensions(pose);
+    }
+    @Override protected float getStandingEyeHeight(net.minecraft.world.entity.Pose pose,net.minecraft.world.entity.EntityDimensions size) {
+        return pose==net.minecraft.world.entity.Pose.SWIMMING?.55F:super.getStandingEyeHeight(pose,size);
+    }
+    public boolean crawling() {return getPose()==net.minecraft.world.entity.Pose.SWIMMING;}
+    void beginCrawl() {setPose(net.minecraft.world.entity.Pose.SWIMMING);}
+    void restoreStanding() {
+        if(crawling() && level() instanceof ServerLevel l && l.hasChunksAt(blockPosition().offset(-1,-1,-1),blockPosition().offset(1,3,1)) && l.noCollision(this,getDimensions(net.minecraft.world.entity.Pose.STANDING).makeBoundingBox(position()).deflate(.005)))
+            setPose(net.minecraft.world.entity.Pose.STANDING);
+    }
     private Vec3 traversalDestination;
-    private boolean traversalWater;
-    void queueTraversal(Vec3 point,boolean water) {traversalDestination=point;traversalWater=water;}
+    private boolean traversalWater, traversalGround;
+    void queueTraversal(Vec3 point,boolean water,boolean ground) {
+        traversalDestination=point;traversalWater=water;traversalGround=ground;
+    }
     boolean hasQueuedTraversal() {return traversalDestination!=null;}
     void clearTraversal() {traversalDestination=null;}
     void configureTraversalNavigation() {
@@ -84,7 +120,12 @@ public final class StalkerEntity extends PathfinderMob {
             Vec3 dest=traversalDestination;traversalDestination=null;
             var d=Leshy.director(l.getServer());
             if(d!=null && d.canTraverseStalker(this) && PursuitTraversal.segmentSafe(d,this,l,position(),dest,traversalWater)) {
-                fallDistance=0;move(MoverType.SELF,dest.subtract(position()));setDeltaMovement(Vec3.ZERO);fallDistance=0;return;
+                fallDistance=0;
+                move(MoverType.SELF,dest.subtract(position()));
+                Vec3 settle=new Vec3(0,-.015,0);
+                if(traversalGround && !isRemoved() && l.getBlockCollisions(this,getBoundingBox().move(settle)).iterator().hasNext())
+                    move(MoverType.SELF,settle);
+                setDeltaMovement(Vec3.ZERO);fallDistance=0;return;
             }
         }
         super.travel(input);
@@ -108,6 +149,12 @@ public final class StalkerEntity extends PathfinderMob {
     // Avoid body pushing while vanished, but leave projectile hits, gravity and block collision intact.
     @Override public boolean isPushable() { return !isInvisible() && super.isPushable(); }
     @Override public void tick() {
+        if (level().isClientSide) {
+            Vec3 previous=position();
+            super.tick();
+            updateVisualTravel(position().subtract(previous));
+            return;
+        }
         if (level() instanceof ServerLevel serverLevel) {
             var director = Leshy.director(serverLevel.getServer());
             if (director == null || !director.canTraverseStalker(this)) { discard(); return; }
