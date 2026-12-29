@@ -70,7 +70,7 @@ public final class LeshyModel extends EntityModel<StalkerEntity> {
         head.xRot=Mth.clamp(pitch*(float)(Math.PI/180.0),-.45F,.45F)-torso.xRot*.65F;
         switch(state) {
             case OBSERVING -> { head.zRot+=.10F+.08F*Mth.sin(age*.035F); }
-            case FOLLOWING -> { torso.xRot+=.09F*amount; foreL.xRot-=.18F*amount; foreR.xRot-=.18F*amount; }
+            case FOLLOWING, SEARCHING -> { torso.xRot+=.09F*amount; foreL.xRot-=.18F*amount; foreR.xRot-=.18F*amount; }
             case MANIFESTING -> {
                 float lift=smooth(phase/12F);
                 torso.xRot-=.10F*lift; head.xRot-=.24F*lift;

@@ -11,7 +11,6 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
-import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -23,10 +22,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.ForgeEventFactory;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /** Local traversal and passage interaction. All movement uses collision-aware Entity.move. */
 final class PursuitTraversal {
+    private enum Opening { OPEN, DENIED, OUT_OF_REACH, CHANGED }
     private final HorrorDirector director;
     private final StalkerEntity mob;
     private final ServerLevel level;
@@ -42,24 +43,14 @@ final class PursuitTraversal {
     private static Vec3 vec(TraversalGeometry.Point p){return new Vec3(p.x(),p.y(),p.z());}
     private boolean loaded(BlockPos p){return level.hasChunksAt(p.offset(-1,-1,-1),p.offset(1,3,1));}
     static boolean safeAt(HorrorDirector d,StalkerEntity m,ServerLevel l,Vec3 p,boolean water){
-        BlockPos at=BlockPos.containing(p);
-        if(at.getY()<=l.getMinBuildHeight() || at.getY()+3>=l.getMaxBuildHeight() || !l.hasChunksAt(at.offset(-1,-1,-1),at.offset(1,3,1)))return false;
-        AABB box=m.getDimensions(m.getPose()).makeBoundingBox(p).deflate(.005);
-        if(!l.getWorldBorder().isWithinBounds(box) || !d.permitsStalkerPosition(l,p.x,p.z) || !l.noCollision(m,box))return false;
-        if(!water)return !l.containsAnyLiquid(box);
-        for(BlockPos b:BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),BlockPos.containing(box.maxX,box.maxY,box.maxZ))) {
-            var fluid=l.getFluidState(b);if(!fluid.isEmpty()&&!fluid.is(FluidTags.WATER))return false;
-        }
-        return true;
+        return new PursuitTerrain(d,m,l,false).live(p,p,m.crawling(),water).clear();
     }
     static boolean segmentSafe(HorrorDirector d,StalkerEntity m,ServerLevel l,Vec3 a,Vec3 b,boolean water){
-        int steps=com.makar.leshy.ai.StabilityPolicy.segmentSamples(a.distanceTo(b));
-        if(steps==0)return false;
-        for(int i=1;i<=steps;i++)if(!safeAt(d,m,l,a.lerp(b,i/(double)steps),water))return false;
-        return true;
+        return com.makar.leshy.ai.StabilityPolicy.segmentSamples(a.distanceTo(b))!=0
+                && new PursuitTerrain(d,m,l,false).live(a,b,m.crawling(),water).clear();
     }
     private boolean safe(Vec3 p,boolean water){return safeAt(director,mob,level,p,water);}
-    private boolean ground(Vec3 p){BlockPos b=BlockPos.containing(p);return safe(p,false)&&level.getBlockState(b.below()).isFaceSturdy(level,b.below(),Direction.UP);}
+    private boolean ground(Vec3 p){return safe(p,false)&&new PursuitTerrain(director,mob,level,false).supported(p);}
     private boolean touchingWall(Vec3 p,Direction dir){
         if(!loaded(BlockPos.containing(p)))return false;
         AABB box=mob.getDimensions(mob.getPose()).makeBoundingBox(p).deflate(.02).move(dir.getStepX()*.40,0,dir.getStepZ()*.40);
@@ -70,11 +61,31 @@ final class PursuitTraversal {
     int motion(){return mode;}
     String status(){return "jump="+jumps+" climb="+climbs+" doors="+doors+" swimTicks="+swims+" aborts="+aborts+" probeLimit="+probeExhausted+" traversal="+switch(mode){case 2->"jump";case 3->"climb";case 4->"swim";case 5->"crawl";default->"ground";};}
     private boolean queue(Vec3 p,boolean water){
-        return plannedStep(p,water,false);
+        return plannedStep(p,water,false).clear();
     }
-    boolean plannedStep(Vec3 p,boolean water,boolean ground){
-        if(!segmentSafe(director,mob,level,mob.position(),p,water))return false;
-        mob.getNavigation().stop();mob.queueTraversal(p,water,ground);return true;
+    PursuitTerrain.Trace plannedStep(Vec3 p,boolean water,boolean ground){
+        Vec3 from=mob.position();
+        boolean low=mob.crawling();
+        var result=new PursuitTerrain(director,mob,level,false).live(from,p,low,water);
+        if(result.fault()==PursuitTerrain.Fault.PASSAGE) {
+            if(!mayOpenPassages()) return new PursuitTerrain.Trace(PursuitTerrain.Fault.PASSAGE_DENIED,result.block());
+            var openings=new LinkedHashSet<BlockPos>();
+            var projected=new PursuitTerrain(director,mob,level,true).trace(from,p,low,water,openings,true);
+            if(!projected.clear()) return projected;
+            for(BlockPos passage:openings) {
+                var opening=operatePassage(passage);
+                if(opening!=Opening.OPEN) return new PursuitTerrain.Trace(switch(opening) {
+                    case DENIED -> PursuitTerrain.Fault.PASSAGE_DENIED;
+                    case OUT_OF_REACH -> PursuitTerrain.Fault.PASSAGE_REACH;
+                    default -> PursuitTerrain.Fault.PASSAGE_CHANGED;
+                },passage);
+            }
+            result=new PursuitTerrain(director,mob,level,false).live(from,p,low,water);
+        }
+        if(result.clear()) {
+            mob.queueTraversal(p,water,ground);
+        }
+        return result;
     }
     private boolean start(List<TraversalGeometry.Point> path,int visual,long now,Direction support,boolean water){
         Vec3 last=mob.position();
@@ -101,8 +112,7 @@ final class PursuitTraversal {
         if(index>=route.size()){cancel();return false;}
         Vec3 next=vec(route.get(index));
         if(mode==5) {
-            BlockPos cell=BlockPos.containing(next);
-            if(!loaded(cell) || !level.getBlockState(cell.below()).isFaceSturdy(level,cell.below(),Direction.UP)) {aborts++;cancel();return false;}
+            if(!new PursuitTerrain(director,mob,level,false).supported(next)) {aborts++;cancel();return false;}
         }
         // While ascending a tall wall, require a real adjacent collision surface; the final lip is allowed.
         if(wall!=null && next.y>mob.getY()+.05 && next.y<vec(route.get(route.size()-1)).y-.15 && !touchingWall(mob.position(),wall)){aborts++;cancel();return false;}
@@ -158,44 +168,72 @@ final class PursuitTraversal {
             return state.setValue(TrapDoorBlock.OPEN,true);
         return state;
     }
+
+    static BlockPos passageRoot(ServerLevel level,BlockPos pos,BlockState state) {
+        if(state.getBlock() instanceof TrapDoorBlock) return pos.immutable();
+        if(!(state.getBlock() instanceof DoorBlock)) return null;
+        BlockPos lower=state.getValue(DoorBlock.HALF)==DoubleBlockHalf.LOWER?pos.immutable():pos.below();
+        if(level.isOutsideBuildHeight(lower) || level.isOutsideBuildHeight(lower.above()) || !level.hasChunkAt(lower)) return null;
+        BlockState bottom=level.getBlockState(lower);
+        BlockState top=level.getBlockState(lower.above());
+        return bottom.getBlock()==state.getBlock() && top.getBlock()==state.getBlock()
+                && bottom.getValue(DoorBlock.HALF)==DoubleBlockHalf.LOWER && top.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER
+                && bottom.getValue(DoorBlock.FACING)==top.getValue(DoorBlock.FACING)
+                && bottom.getValue(DoorBlock.HINGE)==top.getValue(DoorBlock.HINGE)
+                && bottom.getValue(DoorBlock.OPEN).equals(top.getValue(DoorBlock.OPEN))?lower:null;
+    }
     /** Open only a passage within reach and on this side of intervening collision. */
-    boolean openPassage(BlockPos p){
-        if(!loaded(p)||Vec3.atCenterOf(p).distanceToSqr(mob.position().add(0,.8,0))>4
-                || !level.getWorldBorder().isWithinBounds(p) || !director.permitsStalkerPosition(level,p.getX()+.5,p.getZ()+.5))return false;
-        BlockState state=level.getBlockState(p), opened=openedState(state);
-        if(state==opened) return false;
-        BlockPos other=p;
-        if(state.getBlock() instanceof DoorBlock) {
-            other=state.getValue(DoorBlock.HALF)==DoubleBlockHalf.LOWER?p.above():p.below();
-            if(!loaded(other) || level.getBlockState(other).getBlock()!=state.getBlock()) return false;
+    private Opening operatePassage(BlockPos p){
+        if(!loaded(p) || !director.canTraverseStalker(mob) || !mayOpenPassages()) return Opening.DENIED;
+        BlockPos root=passageRoot(level,p,level.getBlockState(p));
+        if(root==null) return Opening.CHANGED;
+        if(!loaded(root) || !level.getWorldBorder().isWithinBounds(root)
+                || !director.permitsStalkerPosition(level,root.getX()+.5,root.getZ()+.5)) return Opening.DENIED;
+        BlockState state=level.getBlockState(root), opened=openedState(state);
+        BlockPos upper=state.getBlock() instanceof DoorBlock?root.above():root;
+        if(!level.getWorldBorder().isWithinBounds(upper)) return Opening.DENIED;
+        if(state==opened) {
+            boolean alreadyOpen=state.getBlock() instanceof DoorBlock?state.getValue(DoorBlock.OPEN):state.getValue(TrapDoorBlock.OPEN);
+            return alreadyOpen?Opening.OPEN:Opening.DENIED;
         }
-        var ray=level.clip(new ClipContext(mob.getEyePosition(),Vec3.atCenterOf(p),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mob));
-        if(ray.getType()!=HitResult.Type.MISS && !ray.getBlockPos().equals(p) && !ray.getBlockPos().equals(other))return false;
+        if(!canReachPassage(root,upper)) return Opening.OUT_OF_REACH;
         if(state.getBlock() instanceof DoorBlock door) {
-            door.setOpen(mob,level,state,p,true);
-        } else if(level.setBlock(p,opened,3)) {
-            level.playSound(null,p,state.is(Blocks.IRON_TRAPDOOR)?SoundEvents.IRON_TRAPDOOR_OPEN:SoundEvents.WOODEN_TRAPDOOR_OPEN,SoundSource.BLOCKS,1F,1F);
-            level.gameEvent(mob,GameEvent.BLOCK_OPEN,p);
-        } else return false;
+            door.setOpen(mob,level,state,root,true);
+            BlockState bottom=level.getBlockState(root), top=level.getBlockState(upper);
+            if(bottom.getBlock()!=door || top.getBlock()!=door || !bottom.getValue(DoorBlock.OPEN) || !top.getValue(DoorBlock.OPEN)) return Opening.CHANGED;
+        } else if(level.setBlock(root,opened,3)) {
+            level.playSound(null,root,state.is(Blocks.IRON_TRAPDOOR)?SoundEvents.IRON_TRAPDOOR_OPEN:SoundEvents.WOODEN_TRAPDOOR_OPEN,SoundSource.BLOCKS,1F,1F);
+            level.gameEvent(mob,GameEvent.BLOCK_OPEN,root);
+        } else return Opening.CHANGED;
         doors++;
-        return true;
+        return Opening.OPEN;
+    }
+    private boolean canReachPassage(BlockPos lower,BlockPos upper) {
+        Vec3 chest=mob.position().add(0,mob.crawling()?.36:.83,0);
+        for(Vec3 source:List.of(chest,mob.getEyePosition())) for(BlockPos half:List.of(lower,upper)) {
+            Vec3 center=Vec3.atCenterOf(half);
+            if(source.distanceToSqr(center)>3.61 || !level.hasChunksAt(
+                    BlockPos.containing(Math.min(source.x,center.x),Math.min(source.y,center.y),Math.min(source.z,center.z)),
+                    BlockPos.containing(Math.max(source.x,center.x),Math.max(source.y,center.y),Math.max(source.z,center.z)))) continue;
+            var ray=level.clip(new ClipContext(source,center,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mob));
+            if(ray.getType()==HitResult.Type.MISS || ray.getBlockPos().equals(lower) || ray.getBlockPos().equals(upper)) return true;
+        }
+        return false;
     }
     boolean openDoor(Vec3 known,long now){return openDoor(known,now,false);}
     boolean openDoor(Vec3 known,long now,boolean manual){
         if(!manual&&now<nextDoor)return false;
         nextDoor=now+5;
         if(!mayOpenPassages())return false;
-        var path=mob.getNavigation().getPath();
         java.util.LinkedHashSet<BlockPos> candidates=new java.util.LinkedHashSet<>();
-        if(path!=null&&!path.isDone())for(int i=path.getNextNodeIndex();i<Math.min(path.getNodeCount(),path.getNextNodeIndex()+3);i++){
-            var n=path.getNode(i);candidates.add(new BlockPos(n.x,n.y,n.z));
-        }
         Vec3 dir=new Vec3(known.x-mob.getX(),0,known.z-mob.getZ()).normalize();
         for(double distance:new double[]{.6,1.2,1.7})candidates.add(BlockPos.containing(mob.position().add(dir.scale(distance))));
         candidates.add(mob.blockPosition());
         for(BlockPos at:candidates)for(int dy:new int[]{0,1,-1,2,-2}){
             BlockPos p=at.offset(0,dy,0);
-            if(openPassage(p))return true;
+            if(!loaded(p)) continue;
+            BlockState state=level.getBlockState(p);
+            if(openedState(state)!=state && operatePassage(p)==Opening.OPEN)return true;
         }
         return false;
     }
@@ -264,6 +302,7 @@ final class PursuitTraversal {
      * Each candidate stays on solid floors. Curved tunnels are followed in bounded segments. */
     private boolean tryCrawl(Vec3 known,long now) {
         Vec3 start=mob.position();
+        var terrain=new PursuitTerrain(director,mob,level,false);
         boolean wasLow=mob.crawling();
         Vec3 delta=known.subtract(start);
         Vec3 direction=new Vec3(delta.x,0,delta.z).normalize();
@@ -272,20 +311,17 @@ final class PursuitTraversal {
         for(double angle:new double[]{0,.65,-.65,1.3,-1.3}) {
             Vec3 dir=direction.yRot((float)angle);
             for(int distance:new int[]{3,2,1}) {
-                Vec3 end=Vec3.atBottomCenterOf(BlockPos.containing(start.add(dir.scale(distance))));
-                // No stepping up or down during crawl. Normal traversal handles level changes.
-                if(Math.abs(end.y-start.y)>.05 || !better(start,end,known,false))continue;
+                Vec3 cell=Vec3.atBottomCenterOf(BlockPos.containing(start.add(dir.scale(distance))));
+                Vec3 end=new Vec3(cell.x,start.y,cell.z);
+                if(!better(start,end,known,false))continue;
                 int n=Math.max(2,(int)Math.ceil(start.distanceTo(end)/.18));
                 java.util.ArrayList<TraversalGeometry.Point> points=new java.util.ArrayList<>();
                 boolean low=wasLow,valid=true;
                 for(int i=1;i<=n;i++) {
                     if(++checks>120)return false;
-                    Vec3 at=start.lerp(end,i/(double)n);BlockPos p=BlockPos.containing(at);
-                    if(!loaded(p) || !level.getBlockState(p.below()).isFaceSturdy(level,p.below(),Direction.UP)) {valid=false;break;}
-                    AABB small=mob.getDimensions(Pose.SWIMMING).makeBoundingBox(at).deflate(.005);
-                    if(!level.getWorldBorder().isWithinBounds(small) || !director.permitsStalkerPosition(level,at.x,at.z)
-                            || !level.noCollision(mob,small) || level.containsAnyLiquid(small)) {valid=false;break;}
-                    if(!level.noCollision(mob,mob.getDimensions(Pose.STANDING).makeBoundingBox(at).deflate(.005)))low=true;
+                    Vec3 at=start.lerp(end,i/(double)n);
+                    if(!terrain.supported(at) || !terrain.live(at,at,true,false).clear()) {valid=false;break;}
+                    if(!terrain.live(at,at,false,false).clear())low=true;
                     points.add(pt(at));
                 }
                 if(!valid || !low)continue;

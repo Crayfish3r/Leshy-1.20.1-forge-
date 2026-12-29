@@ -8,7 +8,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.phys.Vec3;
 import com.makar.leshy.config.HorrorConfig;
-import net.minecraftforge.event.ForgeEventFactory;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -77,8 +76,13 @@ public final class StalkerEntity extends PathfinderMob {
     public boolean crawling() {return getPose()==net.minecraft.world.entity.Pose.SWIMMING;}
     void beginCrawl() {setPose(net.minecraft.world.entity.Pose.SWIMMING);}
     void restoreStanding() {
-        if(crawling() && level() instanceof ServerLevel l && l.hasChunksAt(blockPosition().offset(-1,-1,-1),blockPosition().offset(1,3,1)) && l.noCollision(this,getDimensions(net.minecraft.world.entity.Pose.STANDING).makeBoundingBox(position()).deflate(.005)))
-            setPose(net.minecraft.world.entity.Pose.STANDING);
+        if(!crawling() || !(level() instanceof ServerLevel l)) return;
+        var director=Leshy.director(l.getServer());
+        var standing=net.minecraft.world.entity.Pose.STANDING;
+        if(director!=null && new PursuitTerrain(director,this,l,false)
+                .live(position(),position(),false,HorrorConfig.SWIM_ENABLED.get()).clear()
+                && l.getEntityCollisions(this,getDimensions(standing).makeBoundingBox(position())).isEmpty())
+            setPose(standing);
     }
     private Vec3 traversalDestination;
     private boolean traversalWater, traversalGround;
@@ -87,12 +91,6 @@ public final class StalkerEntity extends PathfinderMob {
     }
     boolean hasQueuedTraversal() {return traversalDestination!=null;}
     void clearTraversal() {traversalDestination=null;}
-    void configureTraversalNavigation() {
-        boolean doors=HorrorConfig.DOORS_ENABLED.get() && (!HorrorConfig.RESPECT_GRIEFING.get() || ForgeEventFactory.getMobGriefingEvent(level(),this));
-        getNavigation().getNodeEvaluator().setCanPassDoors(true);
-        getNavigation().getNodeEvaluator().setCanOpenDoors(doors);
-        getNavigation().setCanFloat(HorrorConfig.SWIM_ENABLED.get());
-    }
     @Override public boolean canBreatheUnderwater() {return level().isClientSide || HorrorConfig.SWIM_ENABLED.get() || super.canBreatheUnderwater();}
     /** Validate actual movement, not the previous tick's velocity. Vanilla may change it in travel(). */
     @Override public void move(MoverType type,Vec3 displacement) {
@@ -121,7 +119,7 @@ public final class StalkerEntity extends PathfinderMob {
             var d=Leshy.director(l.getServer());
             if(d!=null && d.canTraverseStalker(this) && PursuitTraversal.segmentSafe(d,this,l,position(),dest,traversalWater)) {
                 fallDistance=0;
-                move(MoverType.SELF,dest.subtract(position()));
+                followDisplacement(d,l,dest);
                 Vec3 settle=new Vec3(0,-.015,0);
                 if(traversalGround && !isRemoved() && l.getBlockCollisions(this,getBoundingBox().move(settle)).iterator().hasNext())
                     move(MoverType.SELF,settle);
@@ -130,12 +128,29 @@ public final class StalkerEntity extends PathfinderMob {
         }
         super.travel(input);
     }
+
+    private void followDisplacement(com.makar.leshy.director.HorrorDirector director,ServerLevel level,Vec3 destination) {
+        Vec3 start=position(), delta=destination.subtract(start);
+        int axes=(Math.abs(delta.x)>1e-6?1:0)+(Math.abs(delta.y)>1e-6?1:0)+(Math.abs(delta.z)>1e-6?1:0);
+        if(axes<=1 || collideBoundingBox(this,delta,getBoundingBox(),level,java.util.List.of()).distanceToSqr(delta)<1e-8) {
+            move(MoverType.SELF,delta);
+            return;
+        }
+        // Vanilla separates axes. Follow a clear diagonal in short, collision-checked increments when that order clips.
+        int steps=Math.min(6,(int)Math.ceil(delta.length()/.13));
+        for(int i=1;i<=steps && !isRemoved();i++) {
+            Vec3 point=start.lerp(destination,(double)i/steps);
+            if(!PursuitTraversal.segmentSafe(director,this,level,position(),point,traversalWater)) return;
+            move(MoverType.SELF,point.subtract(position()));
+            if(position().distanceToSqr(point)>.0009) return;
+        }
+    }
     public StalkerEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
         setPersistenceRequired();
         setMaxUpStep(1.0F);
         xpReward = 0;
-        // Ground navigation with optional door passage; no door breaking or autonomous combat goals.
+        // The encounter owns movement and target selection.
     }
     public static AttributeSupplier.Builder attributes() {
         return createMobAttributes().add(Attributes.MAX_HEALTH, 48.0)

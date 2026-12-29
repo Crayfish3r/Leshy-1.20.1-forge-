@@ -9,6 +9,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import java.util.function.Function;
 
 public final class HorrorCommands {
@@ -40,6 +41,10 @@ public final class HorrorCommands {
         var traversal=Commands.literal("traversal").executes(c->with(c.getSource(),HorrorDirector::traversalStatus));
         for(String action:new String[]{"mantle","wall","jump","drop","door","swim","crawl"})
             traversal.then(Commands.literal(action).executes(c->with(c.getSource(),d->d.debugTraversal(action))));
+        var navigation=Commands.literal("nav").executes(c->with(c.getSource(),HorrorDirector::navigationStatus))
+                .then(Commands.literal("replan").executes(c->with(c.getSource(),HorrorDirector::debugNavigationReplan)))
+                .then(Commands.literal("particles").executes(c->with(c.getSource(),d->c.getSource().getEntity() instanceof ServerPlayer player
+                        ?d.debugNavigationParticles(player):"Rejected: particles require a player")));
         var nightmare=Commands.literal("nightmare").executes(c->with(c.getSource(),HorrorDirector::nightmareStatus));
         nightmare.then(Commands.literal("next").executes(c->with(c.getSource(),HorrorDirector::debugStoryNext)));
         nightmare.then(Commands.literal("stop").executes(c->with(c.getSource(),HorrorDirector::debugStoryStop)));
@@ -68,6 +73,7 @@ public final class HorrorCommands {
                 .then(ai)
                 .then(combat)
                 .then(traversal)
+                .then(navigation)
                 .then(nightmare)
                 .then(Commands.literal("paranormal").executes(c->with(c.getSource(),HorrorDirector::paranormalStatus)))
                 .then(Commands.literal("predator").executes(c->with(c.getSource(),HorrorDirector::predatorStatus))

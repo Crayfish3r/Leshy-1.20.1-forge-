@@ -282,6 +282,11 @@ public final class HorrorDirector {
     }
     public String traversalStatus() {return encounter==null?"No active encounter":encounter.traversalStatus();}
     public String debugTraversal(String action) {return encounter==null?"Rejected: no active encounter":encounter.debugTraversal(action,tick);}
+    public String navigationStatus() {return encounter==null?"No active encounter":encounter.navigationStatus(tick);}
+    public String debugNavigationReplan() {return encounter==null?"Rejected: no active encounter":encounter.debugReplan();}
+    public String debugNavigationParticles(ServerPlayer viewer) {
+        return encounter==null?"Rejected: no active encounter":encounter.debugParticles(viewer);
+    }
     public boolean validHorrorTarget(ServerPlayer target) {
         return target!=null && !paused && HorrorConfig.ENABLED.get() && nightLevel!=null
                 && validPlayer(target,nightLevel) && bridge.supports(nightLevel)

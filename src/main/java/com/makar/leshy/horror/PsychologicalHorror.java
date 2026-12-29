@@ -210,7 +210,7 @@ public final class PsychologicalHorror {
             nextHuntRoar=now+PursuitPolicy.roarDelay(random);
             nextCreatureBreath=now+CueKind.CREATURE_HUNT.duration+14;
         }
-        if(now>=nextCreatureBreath && (chasing || state==StalkerState.OBSERVING || state==StalkerState.FOLLOWING)) {
+        if(now>=nextCreatureBreath && (chasing || state==StalkerState.OBSERVING || state==StalkerState.FOLLOWING || state==StalkerState.SEARCHING)) {
             creatureCue(mob,CueKind.CREATURE_BREATH,now,chasing?.78F:.52F);
             nextCreatureBreath=now+(chasing?67:105)+random.nextInt(39);
         }

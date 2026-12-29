@@ -2,7 +2,7 @@ package com.makar.leshy.ai;
 
 import java.util.Random;
 
-/** Pure, tick-based 0.6 pursuit limits. Exact distance is only an escape cutoff. */
+/** Pursuit timing and evidence tolerances, independent of world geometry. */
 public final class PursuitPolicy {
     private PursuitPolicy() {}
     public static boolean escaped(double distanceSquared, int maxBlocks) {
@@ -21,4 +21,13 @@ public final class PursuitPolicy {
         return step<=0?0:2+Math.floorMod(step-1,8)*2;
     }
     public static int roarDelay(Random random) {return 280+random.nextInt(161);}
+
+    public static double floorError(double observedY,double routeY,boolean exact) {
+        return Math.max(0,Math.abs(observedY-routeY)-(exact?.48:.65));
+    }
+
+    public static boolean partialFloorProgress(double observedY,double startY,double endY,boolean exact) {
+        return !exact || floorError(observedY,endY,true)==0
+                || Math.abs(observedY-endY)+.35<Math.abs(observedY-startY);
+    }
 }
